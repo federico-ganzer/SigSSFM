@@ -1,0 +1,48 @@
+"""Tables over runs: pairing by seed, the interval of the decision rule, and the cost of a solver."""
+
+import json
+import sys
+
+import numpy as np
+import pytest
+import yaml
+from scipy import stats
+
+from sigssfm.config import ROOT
+
+sys.path.insert(0, str(ROOT / "scripts"))
+import summary  # noqa: E402
+
+
+def _run(root, arm, seed, err, smoke=False, status="done"):
+    d = root / f"x__{arm}" / "default" / f"seed{seed}"
+    d.mkdir(parents=True)
+    K = {str(k): {"error": e, "error_pct": 100 * e, "floor_pct": None, "learning": None} for k, e in err.items()}
+    rec = {"problem": "p", "arm": arm, "seed": seed, "status": status, "spread": 1.0, "smoke": smoke, "K": K, "train_seconds": 60.0}
+    (d / "final.json").write_text(json.dumps(rec))
+    (d / "config.yaml").write_text(yaml.safe_dump({"map": {"small_step": "second_order"}}))
+
+
+def test_pairs_and_interval(tmp_path, capsys):
+    rng = np.random.default_rng(0)
+    a0, b = 0.10 * np.exp(rng.normal(0, 0.1, 5)), 0.04 * np.exp(rng.normal(0, 0.1, 5))
+    for s in range(5):
+        _run(tmp_path, "A0", s, dict.fromkeys((1, 2, 4, 8), a0[s]))
+        _run(tmp_path, "B", s, dict.fromkeys((1, 2, 4, 8), b[s]))
+    _run(tmp_path, "B", 5, dict.fromkeys((1, 2, 4, 8), 9.0), smoke=True)  # smoke runs never count
+    _run(tmp_path, "B", 6, dict.fromkeys((1, 2, 4, 8), 9.0), status="halted")
+    rows = summary.collect(tmp_path)
+    (c,) = [c for c in summary.compare(rows) if (c["arm"], c["against"], c["K"]) == ("B", "A0", 4)]
+    want = stats.ttest_rel(np.log(b), np.log(a0)).confidence_interval(0.95)
+    assert (c["seeds"], c["seeds_lower"]) == (5, 5)
+    assert np.log([c["low"], c["high"]]) == pytest.approx([want.low, want.high])
+    assert c["ratio"] == pytest.approx(np.exp(np.mean(np.log(b / a0))))
+    summary.print_tables(rows, summary.compare(rows))
+    assert "halted" in capsys.readouterr().out
+
+
+def test_steps_needed():
+    solver = {k: 1.0 / k for k in (1, 2, 4, 8, 16)}  # order 1
+    assert summary.steps_needed(solver, 0.1) == pytest.approx(10.0)
+    assert summary.steps_needed(solver, 0.01) == float("inf")
+    assert summary.steps_needed(solver, 2.0) == 1.0
