@@ -8,6 +8,10 @@ run and number of steps) and results/comparisons.csv.
 A comparison pairs two arms by seed. It gives the ratio of path errors (geometric mean over seeds), its
 95% interval (t interval of the mean log ratio) and how many seeds agree in sign. The rule for calling
 one arm better is fixed in advance: the interval excludes 1 and at least 4 of 5 seeds agree.
+
+The last table is for the second part of H1: the gain error(A0)^2 - error(B)^2 of every system, paired by
+seed, next to the same difference of the floors. On the vehicle it should grow with c. Equal learning
+errors in the two arms cancel in it, which they do not in the ratio.
 """
 
 from __future__ import annotations
@@ -72,6 +76,27 @@ def compare(rows: list[dict]) -> list[dict]:
                 out.append({"problem": problem, "question": question, "arm": arm, "against": ref, "K": K, "seeds": n,
                             "ratio": float(np.exp(d.mean())), "low": float(np.exp(d.mean() - half)),
                             "high": float(np.exp(d.mean() + half)), "seeds_lower": int((d < 0).sum())})  # fmt: skip
+    return out
+
+
+def gains(rows: list[dict]) -> list[dict]:
+    """error(A0)^2 - error(B)^2 in squared % of the spread, paired by seed: mean, 95% t interval, seeds above
+    zero, and the same difference of the floors (nan if a floor is missing)."""
+    val = {(r["problem"], r["arm"], r["K"], r["seed"]): r for r in rows if r["status"] == "done"}
+    out = []
+    for problem in dict.fromkeys(r["problem"] for r in rows):
+        for K in KS:
+            seeds = sorted(s for (p, a, k, s) in val if (p, a, k) == (problem, "A0", K) and (problem, "B", K, s) in val)
+            if not seeds:
+                continue
+            a0, b = ([val[problem, arm, K, s] for s in seeds] for arm in ("A0", "B"))
+            d = np.array([x["error_pct"] ** 2 - y["error_pct"] ** 2 for x, y in zip(a0, b)])
+            n = len(d)
+            half = stats.t.ppf(0.975, n - 1) * d.std(ddof=1) / n**0.5 if n > 1 else float("nan")
+            fa, fb = a0[0]["floor_pct"], b[0]["floor_pct"]
+            out.append({"problem": problem, "K": K, "seeds": n, "gain": float(d.mean()), "low": float(d.mean() - half),
+                        "high": float(d.mean() + half), "seeds_above": int((d > 0).sum()),
+                        "floors": float("nan") if fa is None or fb is None else fa**2 - fb**2})  # fmt: skip
     return out
 
 
@@ -141,6 +166,18 @@ def print_tables(rows: list[dict], pairs: list[dict]) -> None:
             body = [[arm, *(f"{steps_needed(solver, float(np.mean([r['error'] for r in by[arm, K]]))):.0f}" if by[arm, K] else "-" for K in KS)] for arm in maps]
             print("\nDrift evaluations that S needs to reach the mean error of each map (one per step).\n")
             table(["Arm", *head], body)
+    gain = {(g["problem"], g["K"]): g for g in gains(rows)}
+    if gain:
+        body = []
+        for problem in sorted({p for p, _ in gain}):
+            cells = []
+            for K in KS:
+                g = gain.get((problem, K))
+                interval = f" ({g['low']:.3g} to {g['high']:.3g})" if g and g["seeds"] > 1 else ""
+                cells.append(f"{g['gain']:.3g}{interval}, {g['seeds_above']}/{g['seeds']} [{g['floors']:.3g}]" if g else "-")
+            body.append([problem, *cells])
+        print("\n### Gain of the area, A0^2 - B^2\n\nSquared % of the spread, paired by seed: mean (95% interval), seeds above 0, and [floors].\n")
+        table(["System", *[f"K = {K}" for K in KS]], body)
     bad = sorted({(r["run"], r["status"]) for r in rows if r["status"] != "done"})
     if bad:
         print("\nStopped or halted, left out of all tables: " + ", ".join(f"{a} ({b})" for a, b in bad))

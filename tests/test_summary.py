@@ -41,6 +41,21 @@ def test_pairs_and_interval(tmp_path, capsys):
     assert "halted" in capsys.readouterr().out
 
 
+def test_gain_is_paired_and_free_of_a_common_learning_error(tmp_path, capsys):
+    floor_a0, floor_b = 0.08, 0.02
+    learning = np.array([0.0, 0.01, 0.03, 0.05, 0.10])  # differs between seeds, equal in the two arms
+    for s, e in enumerate(learning):
+        _run(tmp_path, "A0", s, dict.fromkeys((1, 2, 4, 8), float(np.hypot(floor_a0, e))))
+        _run(tmp_path, "B", s, dict.fromkeys((1, 2, 4, 8), float(np.hypot(floor_b, e))))
+    _run(tmp_path, "B", 5, dict.fromkeys((1, 2, 4, 8), 9.0), status="halted")
+    rows = summary.collect(tmp_path)
+    (g,) = [g for g in summary.gains(rows) if g["K"] == 4]
+    assert (g["seeds"], g["seeds_above"]) == (5, 5)
+    assert [g["gain"], g["low"], g["high"]] == pytest.approx([64.0 - 4.0] * 3)  # squared % of the spread
+    summary.print_tables(rows, summary.compare(rows))
+    assert "Gain of the area" in capsys.readouterr().out
+
+
 def test_steps_needed():
     solver = {k: 1.0 / k for k in (1, 2, 4, 8, 16)}  # order 1
     assert summary.steps_needed(solver, 0.1) == pytest.approx(10.0)
