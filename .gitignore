@@ -1,0 +1,40 @@
+.venv
+.venv-*
+.vscode
+
+# Papers stay local, except the brief and the SSFM paper; the index is tracked
+to_read/**/*.pdf
+!to_read/PathSignatureSSFMs.pdf
+!to_read/2606.01086v2.pdf
+
+# Agents and working notes
+.claude
+session_logs/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+
+# Run outputs: raw run folders and caches stay out of git. The two summary tables are tracked.
+results/**
+!results/summary.csv
+!results/comparisons.csv
+
+# Experiment logs and proposals
+experiment_logs/
+experiments_proposals/
+
+# LaTeX build files
+*.aux
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+*.bbl
+*.blg
+
+# Cluster-local
+slurm/cluster.yaml
+slurm/jobs/
+slurm/logs/
