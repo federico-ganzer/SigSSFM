@@ -1,0 +1,17 @@
+# Base protocol. Every run = this file + a benchmark layer + command-line overrides (--set, --grid).
+seed: 0
+arm: B                      # A0 | A0p | B | C | D | E | F2 | F3 | S
+problem: {name: vehicle}
+map:
+  small_step: second_order  # second_order | euler (target ablation: Euler-Maruyama step written in and matched)
+net: {width: 64, depth: 3, activation: silu, last_scale: 0.1}   # f and G each; depth = hidden layers
+optim: {steps: 20000, batch: 2048, lr: 3.0e-3, lr_final_ratio: 0.01, clip: 10.0, teacher_decay: 0.995}
+loss:
+  eta: 0.75                 # share of the batch, and weight, of the matching term
+  delta0: 1.0e-3            # longest matched step, in units of time
+  log_share: 0.5            # share of distilled steps drawn log-uniformly in length; the rest are uniform
+noise: {n_paths: 1048576, small_steps: 256}                     # training bank, once per seed
+pool: {n_paths: 131072, times: 16, small_steps: 256}            # start states along solver paths, 17 times each
+test: {n_paths: 200000, fine_steps: 4096, seed: 4242, n_quick: 20000}   # same test paths for every seed and arm
+log: {every: 500, evals: 4, ckpt_every: 5000}
+solver: {steps: [1, 2, 4, 8, 16, 32, 64, 128, 256]}             # arm S: numbers of steps to try

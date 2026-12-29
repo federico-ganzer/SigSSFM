@@ -1,0 +1,2 @@
+# Vehicle at c = 1 with weak noise: the floor is small, so training error may hide the gain.
+problem: {name: vehicle, c: 1.0, sigma_v: 0.1, sigma_w: 0.35, T: 1.0}

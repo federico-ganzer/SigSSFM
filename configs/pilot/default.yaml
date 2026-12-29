@@ -1,0 +1,2 @@
+# Pilot problem: SSFM's toy drift in two coordinates plus a Feynman-Kac log-weight. Unit test, not evidence.
+problem: {name: pilot, field: curl, T: 1.0}

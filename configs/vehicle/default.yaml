@@ -1,0 +1,2 @@
+# Vehicle: noise along the heading (c = 1) or along a fixed axis (c = 0). Sweep with --grid problem.c=0,0.5,1.
+problem: {name: vehicle, c: 1.0, sigma_v: 0.5, sigma_w: 1.0471975511965976, T: 1.0}   # sigma_w = pi/3

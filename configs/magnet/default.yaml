@@ -1,0 +1,2 @@
+# Magnet: three noise channels, three areas, state on the unit sphere. nu^2 = lam / delta.
+problem: {name: magnet, lam: 0.1, delta: 1.0, T: 4.0}
