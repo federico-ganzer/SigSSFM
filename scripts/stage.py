@@ -5,6 +5,7 @@
     uv run python scripts/stage.py 1 --jobs 4            run on this machine, 4 at a time, one core each
     uv run python scripts/stage.py 1 --only unit_test    part of a stage
     uv run python scripts/stage.py 1 --slurm [--dry-run] submit as one job array (slurm/cluster.yaml)
+    uv run python scripts/stage.py 1 --slurm --smoke     the smoke runs as cluster jobs, to test the set-up
 
 Finished runs are skipped, so the same command continues an interrupted stage. The test paths are
 built once, before the first run. Output of each run: results/<name>/<grid>/seed<k>/, and what it
@@ -109,17 +110,18 @@ def index_list(idx: list[int]) -> str:
     return ",".join(parts)
 
 
-def run_slurm(stage: str, runs, only, dry: bool, walltime: str | None, cluster_path: str) -> int:
+def run_slurm(stage: str, runs, only, dry: bool, walltime: str | None, cluster_path: str, smoke: bool = False) -> int:
     from submit import load_cluster, submit
 
-    todo = [i for i, r in enumerate(runs) if not sweep.is_done(r)]
+    todo = [i for i, r in enumerate(runs) if smoke or not sweep.is_done(r)]
     if not todo:
         print("all runs of this stage are finished")
         return 0
-    part = " --only " + " ".join(only) if only else ""
+    part = (" --only " + " ".join(only) if only else "") + (" --smoke" if smoke else "")
+    name = f"stage{stage}" + ("_smoke" if smoke else "")
     cluster = load_cluster(cluster_path)
-    first = submit(f"stage{stage}_prepare", f"scripts/stage.py {stage}{part} --prepare", None, "01:00:00", cluster, dry)
-    submit(f"stage{stage}", f"scripts/stage.py {stage}{part} --task-index $SLURM_ARRAY_TASK_ID", index_list(todo),
+    first = submit(f"{name}_prepare", f"scripts/stage.py {stage}{part} --prepare", None, "01:00:00", cluster, dry)
+    submit(name, f"scripts/stage.py {stage}{part} --task-index $SLURM_ARRAY_TASK_ID", index_list(todo),
            walltime, cluster, dry, after=first)  # fmt: skip
     return 0
 
@@ -159,7 +161,7 @@ def main(argv=None) -> int:
 
         return run_one(runs[a.task_index], smoke=a.smoke)
     if a.slurm:
-        return run_slurm(a.stage, runs, a.only, a.dry_run, a.walltime, a.cluster)
+        return run_slurm(a.stage, runs, a.only, a.dry_run, a.walltime, a.cluster, a.smoke)
     return run_local(a.stage, runs, a.only, a.jobs, a.smoke)
 
 

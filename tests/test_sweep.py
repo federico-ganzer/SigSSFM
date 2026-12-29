@@ -65,5 +65,24 @@ def test_job_file():
     c = load_cluster(ROOT / "slurm" / "cluster.example.yaml")
     cpu = render("stage1", "scripts/stage.py 1", "0-46", None, c, after="123")
     assert "--cpus-per-task=2" in cpu and "--array=0-46" in cpu and "afterok:123" in cpu and "--gres" not in cpu
+    assert "--kill-on-invalid-dep=yes" in cpu  # a failed prepare job cancels the array instead of leaving it pending
     gpu = render("x", "scripts/run.py", None, "01:00:00", {**c, "device": "gpu"})
     assert "--gres=gpu:1" in gpu and "--array" not in gpu and "01:00:00" in gpu
+
+
+def test_slurm_smoke_stays_smoke(monkeypatch):
+    """--smoke --slurm submits smoke jobs: every submitted command carries --smoke, full stages never do."""
+    import stage
+    import submit
+
+    sent = []
+    monkeypatch.setattr(submit, "submit", lambda name, command, array, *a, **k: sent.append((name, command, array)) or "1")
+    base = ["1", "--slurm", "--cluster", str(ROOT / "slurm" / "cluster.example.yaml")]
+    assert stage.main([*base, "--smoke"]) == 0
+    assert [a for _, _, a in sent] == [None, "0-4"]
+    assert all("--smoke" in c.split() and "smoke" in n for n, c, _ in sent)
+    sent.clear()
+    monkeypatch.setattr(stage.sweep, "is_done", lambda r: False)
+    assert stage.main(base) == 0
+    assert [a for _, _, a in sent] == [None, "0-46"]
+    assert not any("smoke" in n + c for n, c, _ in sent)

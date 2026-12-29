@@ -38,7 +38,7 @@ def render(name: str, command: str, array: str | None, walltime: str | None, clu
     if array is not None:
         lines.append(f"#SBATCH --array={array}")
     if after is not None:
-        lines.append(f"#SBATCH --dependency=afterok:{after}")
+        lines += [f"#SBATCH --dependency=afterok:{after}", "#SBATCH --kill-on-invalid-dep=yes"]
     lines += [str(x) for x in cluster.get("extra_sbatch") or []]
     tmpl = (ROOT / "slurm" / "array.sbatch.tmpl").read_text(encoding="utf-8")
     return tmpl.format(
