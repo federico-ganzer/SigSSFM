@@ -1,0 +1,53 @@
+# Run plan. Each entry is a run spec (layers, overrides, grid) with its arms and seeds.
+# scripts/stage.py runs a stage on this machine or submits it to Slurm. 47 + 80 = 127 training runs;
+# arm S has no network and comes on top.
+stage1:
+  unit_test:            # pilot problem with this code: 2 runs, not evidence
+    layers: [configs/base.yaml, configs/pilot/default.yaml]
+    arms: [A0, B]
+    seeds: [0]
+  h1_gate:              # 45 runs
+    layers: [configs/base.yaml, configs/vehicle/default.yaml]
+    grid: {problem.c: [0, 0.5, 1]}
+    arms: [A0, A0p, B]
+    seeds: [0, 1, 2, 3, 4]
+
+stage2:                 # only if H1 holds
+  h2_vehicle:           # 15 runs
+    layers: [configs/base.yaml, configs/vehicle/default.yaml]
+    grid: {problem.c: [1]}
+    arms: [C, D, E]
+    seeds: [0, 1, 2, 3, 4]
+  magnet:               # 30 runs
+    layers: [configs/base.yaml, configs/magnet/default.yaml]
+    arms: [A0, A0p, B, C, D, E]
+    seeds: [0, 1, 2, 3, 4]
+  basis_vehicle:        # 10 runs: raw signature words in place of the Legendre coefficients
+    layers: [configs/base.yaml, configs/vehicle/default.yaml]
+    grid: {problem.c: [1]}
+    arms: [F2, F3]
+    seeds: [0, 1, 2, 3, 4]
+  basis_magnet:         # 10 runs
+    layers: [configs/base.yaml, configs/magnet/default.yaml]
+    arms: [F2, F3]
+    seeds: [0, 1, 2, 3, 4]
+  weak_noise:           # 10 runs
+    layers: [configs/base.yaml, configs/vehicle/weak.yaml]
+    arms: [A0, B]
+    seeds: [0, 1, 2, 3, 4]
+  euler_target:         # 5 runs: SSFM's Euler step in place of the second-order step
+    layers: [configs/base.yaml, configs/vehicle/default.yaml]
+    set: [map.small_step=euler]
+    grid: {problem.c: [1]}
+    arms: [B]
+    seeds: [0, 1, 2, 3, 4]
+    name: vehicle-euler__B
+  solver_vehicle:       # price of an error level in drift evaluations, seconds to run
+    layers: [configs/base.yaml, configs/vehicle/default.yaml]
+    grid: {problem.c: [1]}
+    arms: [S]
+    seeds: [0]
+  solver_magnet:
+    layers: [configs/base.yaml, configs/magnet/default.yaml]
+    arms: [S]
+    seeds: [0]

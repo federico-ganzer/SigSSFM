@@ -1,0 +1,12 @@
+# Copy to slurm/cluster.yaml (gitignored) on the cluster login node and fill in.
+# The names are those of CSD3. `mybalance` lists your projects: CPU projects end in -CPU, GPU ones in -GPU.
+account: YOUR-PROJECT-SL3-CPU
+partition: icelake                  # or sapphire, cclake
+device: cpu                         # cpu for stages 1 and 2. gpu: account ...-GPU, partition ampere
+cpus: 2                             # cores per run (device: cpu)
+gpus: 1                             # GPUs per run (device: gpu)
+repo: /path/to/SigSSFM              # checkout on the cluster
+log_dir: slurm/logs
+modules: []                         # e.g. ["rhel8/default-icl"] if the site needs one
+extra_sbatch: []                    # e.g. ["#SBATCH --qos=..."]
+default_walltime: "00:30:00"        # per run; used unless --walltime is given

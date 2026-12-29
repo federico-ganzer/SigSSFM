@@ -1,0 +1,21 @@
+#!/bin/bash
+# Generated from slurm/array.sbatch.tmpl. Do not edit the generated copy.
+# Each task runs the code checked out when it starts; its env.json records the commit.
+#SBATCH --job-name={job_name}
+#SBATCH --account={account}
+#SBATCH --partition={partition}
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --time={walltime}
+#SBATCH --requeue
+#SBATCH --output={log_dir}/{output}.out
+#SBATCH --error={log_dir}/{output}.err
+{sbatch_lines}
+
+set -euo pipefail
+cd {repo}
+{module_lines}
+{exports}
+
+# The environment is synced once on the login node (uv sync --frozen), not by every task.
+uv run --no-sync python {command}
