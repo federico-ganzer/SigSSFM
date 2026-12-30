@@ -1,0 +1,46 @@
+"""Path figures: the rollout that keeps all states, and noise paths that share the inputs of A0."""
+
+import sys
+
+import equinox as eqx
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+
+from sigssfm import evaluate
+from sigssfm.config import ROOT
+from sigssfm.flowmap import Correction, make_map
+from sigssfm.inputs import ARMS, N_LEGENDRE, draw, n_inputs
+from sigssfm.keys import derive
+from sigssfm.problems import make_problem
+from sigssfm.signature import strat
+
+sys.path.insert(0, str(ROOT / "scripts"))
+from path_plots import Map, map_states, redraw  # noqa: E402
+
+
+@pytest.mark.parametrize("name", ["A0", "A0p", "B"])
+def test_map_states_end_where_the_evaluation_ends(name):
+    problem, arm = make_problem("vehicle", c=1.0), ARMS[name]
+    q = n_inputs(arm, 2)
+    net = Correction.create(problem, np.zeros(q), np.ones(q), width=8, depth=1, last_scale=1.0, key=derive(0, "test", 1))
+    psi = make_map(problem)[1]
+    w = jax.random.normal(derive(0, "test", 2), (32 * 8, 64, 2), jnp.float64) / 8
+    raw = draw("legendre", w, N_LEGENDRE).reshape(32, 8, -1).astype(jnp.float32)
+    x0 = problem.start(derive(0, "test", 3), 32)
+    ends = evaluate.make_rollout(problem, arm, psi)(net, x0, raw)
+    for K in (1, 2, 4, 8):
+        X = map_states(Map(problem, arm, net, psi, {}), x0, raw, K)
+        assert X.shape == (32, K + 1, 3)
+        np.testing.assert_allclose(X[:, 0], x0)
+        np.testing.assert_allclose(X[:, -1], ends[K], atol=1e-6)
+
+
+def test_redraw_keeps_the_inputs_and_varies_the_area():
+    """Averaged over paths, the area that N coefficients miss has variance 1 / (2N - 1)."""
+    w = jax.random.normal(derive(0, "test", 4), (200, 256, 2), jnp.float64) / 16
+    new = eqx.filter_vmap(lambda k, x: redraw(k, x, 3, 200))(jax.random.split(derive(0, "test", 5), 200), w)
+    np.testing.assert_allclose(strat.legendre(new[7], 3), jnp.broadcast_to(strat.legendre(w[7:8], 3), (200, 3, 2)), atol=1e-12)
+    var = jnp.var(strat.area_of_polygon(new), axis=1, ddof=1).mean()
+    assert abs(float(var) - 1 / 5) < 0.015
