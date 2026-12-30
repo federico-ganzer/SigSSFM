@@ -1,0 +1,3 @@
+# Magnet with the split map: the part of the network output that is even in the noise gets h^2 instead of h^(3/2).
+# A layer on top of default.yaml. The key is absent from base.yaml, so the hashes of the finished runs stay as they are.
+map: {split: odd_even}

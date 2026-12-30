@@ -30,6 +30,7 @@ from dataclasses import dataclass
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 
 from sigssfm.signature import strat
 
@@ -134,3 +135,20 @@ def n_inputs(arm: Arm, d: int) -> int:
     """Length of z."""
     raw = jax.eval_shape(lambda w: draw(arm.family, w, arm.N), jnp.zeros((1, N_PIECES, d)))
     return jax.eval_shape(lambda r: read(arm, r, d)[2], raw).shape[-1]
+
+
+def noise_signs(arm: Arm, d: int) -> np.ndarray:
+    """(q,) of +1 and -1: the inputs of the reversed noise path -W are z times these signs. An input made of k
+    noise factors has the sign (-1)^k, so Legendre coefficients and increments flip and areas do not."""
+    parity = lambda words: [(-1) ** sum(letter > 0 for letter in w) for w in words]  # noqa: E731
+    if arm.z == "increments":
+        signs = [-1] * (N_PIECES * d)
+    elif arm.z == "words2":
+        signs = parity(strat.noise_words(d, 2))
+    elif arm.z == "words3":
+        signs = parity(strat.noise_words(d, 3))
+    else:  # legendre and log3 both start with the coefficients
+        signs = [-1] * (arm.N * d) + [1] * (n_pairs(d) if arm.area else 0)
+        if arm.z == "log3":
+            signs += parity(strat.free_level3_words(d))
+    return np.asarray(signs, dtype=np.float64)

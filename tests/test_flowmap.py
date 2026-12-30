@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from sigssfm.config import ROOT, resolve
-from sigssfm.flowmap import Correction, make_map
+from sigssfm.flowmap import Correction, make_map, map_from_config
 from sigssfm.inputs import ARMS, draw, n_inputs, read
 from sigssfm.problems import Magnet, Vehicle
 from sigssfm.train import make_loss, state_pool
@@ -15,11 +15,11 @@ from sigssfm.train import make_loss, state_pool
 BASE = resolve([ROOT / "configs" / "base.yaml"])
 
 
-def _setup(problem, arm, n=64, seed=0):
+def _setup(problem, arm, n=64, seed=0, sign=1.0):
     q = n_inputs(arm, problem.d)
     net = Correction.create(problem, np.zeros(q), np.ones(q), last_scale=1.0, key=jax.random.key(seed))
     w = jax.random.normal(jax.random.key(seed + 1), (n, 64, problem.d), jnp.float64) / 8
-    raw = draw(arm.family, w, arm.N)
+    raw = draw(arm.family, sign * w, arm.N)
     x = problem.start(jax.random.key(seed + 2), n)
     return net, raw, x, read(arm, raw, problem.d)
 
@@ -55,3 +55,45 @@ def test_no_gradient_through_the_teacher():
     g_net, g_teacher = eqx.filter_grad(lambda nets: loss(*nets, jax.random.key(9), raw, pool)[0])((net, net))
     size = lambda t: sum(float(jnp.abs(a).sum()) for a in jax.tree.leaves(eqx.filter(t, eqx.is_array)))  # noqa: E731
     assert size(g_net) > 0 and size(g_teacher) == 0
+
+
+def _parts(p, arm, cfg_map, h):
+    """Odd and even part, under reversal of the noise, of what the map adds to the known step."""
+    net, raw, x, (zeta0, alpha, z) = _setup(p, arm)
+    _, _, _, (zeta0_r, alpha_r, z_r) = _setup(p, arm, sign=-1.0)
+    phi, psi = map_from_config(p, arm, cfg_map)
+    hh = jnp.full((x.shape[0],), h)
+    a = psi(net, x, hh, zeta0, alpha, z) - phi(x, hh, zeta0, alpha)
+    b = psi(net, x, hh, zeta0_r, alpha_r, z_r) - phi(x, hh, zeta0_r, alpha_r)
+    return (a - b) / 2, (a + b) / 2
+
+
+@pytest.mark.parametrize("name", list(ARMS))
+def test_odd_even_split_moves_only_the_even_part_to_second_order(name):
+    """Same network: the odd part keeps the factor h^(3/2), the even part gets h^2."""
+    h = 0.01
+    plain, split = (_parts(Vehicle(), ARMS[name], {"small_step": "second_order", **m}, h) for m in ({}, {"split": "odd_even"}))
+    assert float(jnp.abs(plain[0]).max()) > 1e-6 and float(jnp.abs(plain[1]).max()) > 1e-6
+    np.testing.assert_allclose(split[0], plain[0], atol=1e-9)
+    np.testing.assert_allclose(split[1], h**0.5 * plain[1], atol=1e-9)
+
+
+def test_unknown_or_undefined_splits_are_refused():
+    p, arm = Vehicle(), ARMS["B"]
+    with pytest.raises(ValueError, match="split"):
+        map_from_config(p, arm, {"small_step": "second_order", "split": "odd"})
+    with pytest.raises(ValueError, match="split"):
+        map_from_config(p, arm, {"small_step": "euler", "split": "odd_even"})
+
+
+def test_split_map_keeps_unit_length_and_gets_gradients():
+    p, arm = Magnet(), ARMS["B"]
+    net, raw, x, (zeta0, alpha, z) = _setup(p, arm, n=256)
+    cfg = {**BASE, "arm": "B", "map": {"small_step": "second_order", "split": "odd_even"}, "optim": {**BASE["optim"], "batch": 64}}
+    loss, psi = make_loss(p, arm, cfg)
+    out = psi(net, x, jnp.full((x.shape[0],), 4.0), zeta0, alpha, z)
+    np.testing.assert_allclose(jnp.linalg.norm(out, axis=1), 1.0, atol=1e-13)
+    plain = make_map(p)[1](net, x, jnp.full((x.shape[0],), 4.0), zeta0, alpha, z)
+    assert float(jnp.abs(out - plain).max()) > 1e-3  # make_loss reads the switch
+    g = eqx.filter_grad(lambda n: loss(n, net, jax.random.key(9), raw, state_pool(p, 0, 256, 4, 32))[0])(net)
+    assert all(bool(jnp.isfinite(a).all()) for a in jax.tree.leaves(eqx.filter(g, eqx.is_array)))

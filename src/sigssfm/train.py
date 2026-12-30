@@ -28,7 +28,7 @@ import yaml
 
 from sigssfm import evaluate, floors
 from sigssfm.config import config_hash
-from sigssfm.flowmap import Correction, make_map
+from sigssfm.flowmap import Correction, map_from_config
 from sigssfm.inputs import ARMS, join, read
 from sigssfm.keys import derive, fold
 from sigssfm.nets import count_params, split
@@ -77,7 +77,7 @@ def standardisation(arm, bank, d: int, n: int = 2**17):
 
 def make_loss(problem, arm, cfg):
     """loss(net, teacher, key, bank, pool) -> (R, {"match", "distill"})."""
-    phi, psi = make_map(problem, cfg["map"]["small_step"])
+    phi, psi = map_from_config(problem, arm, cfg["map"])
     L, d = cfg["loss"], problem.d
     eta, delta0 = float(L["eta"]), float(L["delta0"])
     B = int(cfg["optim"]["batch"])

@@ -4,7 +4,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from sigssfm.inputs import ARMS, draw, first_coefficients, join, n_inputs, n_pairs, read
+from sigssfm.inputs import ARMS, draw, first_coefficients, join, n_inputs, n_pairs, noise_signs, read
 from sigssfm.signature import strat as st
 
 COUNTS = {"A0": (6, 9), "A0p": (8, 12), "B": (7, 12), "C": (32, 48), "D": (32, 48), "E": (13, 29), "F2": (10, 18), "F3": (36, 81)}
@@ -47,3 +47,15 @@ def test_only_arms_with_the_area_see_it(d):
 def test_first_coefficients_are_a_prefix():
     w = _noise(3, seed=2)
     np.testing.assert_allclose(first_coefficients(draw("legendre", w, 16), 3, 3), draw("legendre", w, 3), atol=1e-12)
+
+
+@pytest.mark.parametrize("d", [2, 3])
+@pytest.mark.parametrize("name", list(ARMS))
+def test_signs_of_the_reversed_noise(name, d):
+    """The inputs of the path -W are those of W times fixed signs. The area used in the known step stays."""
+    a, w = ARMS[name], _noise(d, seed=3)
+    zeta0, alpha, z = read(a, draw(a.family, w, a.N), d)
+    zeta0_r, alpha_r, z_r = read(a, draw(a.family, -w, a.N), d)
+    np.testing.assert_allclose(z_r, noise_signs(a, d) * z, atol=1e-12)
+    np.testing.assert_allclose(zeta0_r, -zeta0, atol=1e-12)
+    np.testing.assert_allclose(alpha_r, alpha, atol=1e-12)

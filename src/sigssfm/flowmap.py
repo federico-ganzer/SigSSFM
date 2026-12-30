@@ -9,6 +9,15 @@ increments add up to one rotation vector, so |m| = 1 holds exactly (problems/mag
 
 small_step = "euler" replaces Phi by the Euler-Maruyama step, whose error is of order h, and the factor
 h^(3/2) by h. This is SSFM's own small step, kept for the target ablation.
+
+split = "odd_even" (variant, second-order step only) splits the network output N = f + G zeta_0 into the part that
+changes sign with the noise and the part that does not:
+
+    Psi = Phi + h^(3/2) N_odd + h^2 N_even,    N_odd, N_even = [N(z) -+ N(z of the path -W)] / 2
+
+In the expansion of the true map in sqrt(h), the term of order h^(k/2) has the parity of k, so after the known step
+the even part starts at h^2. With h^(3/2) in front of it, its mean over the noise is a drift error of order sqrt(h).
+Each map step calls the networks twice.
 """
 
 from __future__ import annotations
@@ -17,9 +26,11 @@ import equinox as eqx
 import jax
 import jax.numpy as jnp
 
+from sigssfm.inputs import noise_signs
 from sigssfm.nets import make_mlp
 
 SMALL_STEPS = ("second_order", "euler")
+SPLITS = (None, "odd_even")
 
 
 def known_increment(problem, x, h, zeta0, alpha, small_step: str = "second_order"):
@@ -61,12 +72,15 @@ class Correction(eqx.Module):
         return self.f(inp).astype(x.dtype) + G @ zeta0
 
 
-def make_map(problem, small_step: str = "second_order"):
+def make_map(problem, small_step: str = "second_order", signs=None):
     """(phi, psi), both batched over samples.
 
     phi(x, h, zeta0, alpha)          the known step
     psi(net, x, h, zeta0, alpha, z)  the flow map
-    Shapes: x (n, m), h (n,), zeta0 (n, d), alpha (n, d(d-1)/2), z (n, q)."""
+    Shapes: x (n, m), h (n,), zeta0 (n, d), alpha (n, d(d-1)/2), z (n, q).
+    signs (q,): split the network output into its odd and even part; the inputs of the path -W are signs * z."""
+    if signs is not None and small_step != "second_order":
+        raise ValueError(f"the odd/even split is defined for the second-order step only, not for {small_step!r}")
     power = 1.5 if small_step == "second_order" else 1.0
 
     def phi1(x, h, zeta0, alpha):
@@ -74,6 +88,17 @@ def make_map(problem, small_step: str = "second_order"):
 
     def psi1(net, x, h, zeta0, alpha, z):
         v = known_increment(problem, x, h, zeta0, alpha, small_step)
-        return problem.compose(x, v + h**power * net(x, h, zeta0, z))
+        if signs is None:
+            return problem.compose(x, v + h**power * net(x, h, zeta0, z))
+        a, b = net(x, h, zeta0, z), net(x, h, -zeta0, jnp.asarray(signs, z.dtype) * z)
+        return problem.compose(x, v + h**1.5 * (a - b) / 2 + h**2 * (a + b) / 2)
 
     return jax.vmap(phi1), jax.vmap(psi1, in_axes=(None, 0, 0, 0, 0, 0))
+
+
+def map_from_config(problem, arm, cfg_map: dict):
+    """(phi, psi) of a run, from the `map` section of its config. Without the key `split` the map is the plain one."""
+    split = cfg_map.get("split")
+    if split not in SPLITS:
+        raise ValueError(f"unknown split {split!r}; have {SPLITS}")
+    return make_map(problem, cfg_map["small_step"], noise_signs(arm, problem.d) if split else None)
