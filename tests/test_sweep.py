@@ -58,6 +58,29 @@ def test_run_plan_counts():
     assert index_list([0, 1, 2, 5, 7, 8]) == "0-2,5,7-8"
 
 
+def test_finished_runs_keep_their_hash():
+    """Hashes of runs finished on 29 and 30 December 2026. A changed default would start them all again."""
+    from stage import stage_runs
+
+    runs = {(r.name, r.seed): config_hash(r.cfg) for r in stage_runs("2")}
+    assert runs["vehicle-weak__B", 4] == "b3699298b15c4c25"
+    assert runs["magnet-default__S", 0] == "3fb2fff04ef23cdf"
+    assert runs["vehicle-default__S", 0] == "12319db6de7f7936"
+
+
+def test_plan_of_the_odd_even_map():
+    """Stage 3 repeats the magnet and the vehicle at c = 1 with the split map, for all arms, in its own folders."""
+    from stage import stage_runs
+
+    runs, old = stage_runs("3"), stage_runs("1") + stage_runs("2")
+    assert len(runs) == 80 and all(r.cfg["map"] == {"small_step": "second_order", "split": "odd_even"} for r in runs)
+    assert len({r.run_dir for r in runs + old}) == len(runs + old)
+    assert {(r.name, r.seed) for r in stage_runs("3", ["magnet_b"])} == {("magnet-odd_even__B", s) for s in range(5)}
+    # apart from the switch, every run equals its counterpart of stages 1 and 2
+    plain = {config_hash(r.cfg) for r in old}
+    assert all(config_hash({**r.cfg, "map": {"small_step": "second_order"}}) in plain for r in runs)
+
+
 def test_job_file():
     """The Slurm template renders for CPU arrays and for GPU jobs."""
     from submit import load_cluster, render
