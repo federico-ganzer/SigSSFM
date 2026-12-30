@@ -1,9 +1,11 @@
 # Base protocol. Every run = this file + a benchmark layer + command-line overrides (--set, --grid).
+# Changed once: map.split was added on 30 December 2026, after the results of stage 2. The rest dates from before the first run.
 seed: 0
 arm: B                      # A0 | A0p | B | C | D | E | F2 | F3 | S
 problem: {name: vehicle}
 map:
-  small_step: second_order  # second_order | euler (target ablation: Euler-Maruyama step written in and matched)
+  small_step: second_order  # second_order | euler (target ablation, plain map only: Euler-Maruyama step written in and matched)
+  split: odd_even           # Phi + h^(3/2) N_odd + h^2 N_even. Without the key (configs/plain_map.yaml): Phi + h^(3/2) N
 net: {width: 64, depth: 3, activation: silu, last_scale: 0.1}   # f and G each; depth = hidden layers
 optim: {steps: 20000, batch: 2048, lr: 3.0e-3, lr_final_ratio: 0.01, clip: 10.0, teacher_decay: 0.995}
 loss:

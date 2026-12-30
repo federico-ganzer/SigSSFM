@@ -46,8 +46,9 @@ def test_fresh_start_replaces_the_log(tmp_path):
     assert [s for s, _ in _losses(tmp_path / "run")] == [20]
 
 
-def test_smoke_cap_and_files(tmp_path):
-    f = train(_cfg("optim.steps=100000", "test.fine_steps=256"), tmp_path / "run", smoke=True)
+@pytest.mark.parametrize("over", [(), ("map.split=null",)], ids=["main map", "plain map"])
+def test_smoke_cap_and_files(tmp_path, over):
+    f = train(_cfg("optim.steps=100000", "test.fine_steps=256", *over), tmp_path / "run", smoke=True)
     assert f["steps_done"] == SMOKE_MAX_STEPS == 200 and f["smoke"]
     for name in ("config.yaml", "env.json", "metrics.jsonl", "final.json", "ckpt/teacher.eqx"):
         assert (tmp_path / "run" / name).exists()

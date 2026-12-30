@@ -4,14 +4,32 @@ import json
 import sys
 
 from sigssfm import sweep
-from sigssfm.config import ROOT, config_hash
+from sigssfm.config import ROOT, config_hash, resolve
 
 sys.path.insert(0, str(ROOT / "scripts"))
+
+ODD_EVEN = {"small_step": "second_order", "split": "odd_even"}
 
 
 def test_parse_grid():
     g = sweep.parse_grid(["problem.c=0,0.5,1", "optim.lr=1e-3,5e-4"])
     assert g == {"problem.c": [0, 0.5, 1], "optim.lr": [1e-3, 5e-4]}
+
+
+def test_null_removes_a_key():
+    """A layer or an override takes a key out by setting it to null: the config, and so its hash, is that of one without it."""
+    without = {"map": {"small_step": "second_order"}}
+    assert resolve([{"map": ODD_EVEN}, {"map": {"split": None}}]) == without
+    assert resolve([{"map": ODD_EVEN}], ["map.split=null"]) == without
+    assert resolve([without, {"new": {"a": 1, "b": None}}]) == {**without, "new": {"a": 1}}
+
+
+def test_protocol_is_the_odd_even_map(tmp_path):
+    """configs/base.yaml holds the main map, one layer gives back the plain one, and their runs go to different folders."""
+    (main,) = sweep.expand(["configs/base.yaml", "configs/magnet/default.yaml"], results_root=tmp_path)
+    assert main.cfg["map"] == ODD_EVEN and main.name == "magnet-odd_even__B"
+    (plain,) = sweep.expand(["configs/base.yaml", "configs/plain_map.yaml", "configs/magnet/default.yaml"], results_root=tmp_path)
+    assert plain.cfg["map"] == {"small_step": "second_order"} and plain.name == "magnet-default__B"
 
 
 def test_expand_grid_and_seeds(tmp_path):
@@ -20,19 +38,19 @@ def test_expand_grid_and_seeds(tmp_path):
     assert [r.seed for r in runs[:3]] == [0, 1, 2]
     assert runs[3].grid_point == {"problem.c": 1} and runs[3].cfg["problem"]["c"] == 1
     assert all(r.cfg["arm"] == "E" for r in runs)
-    assert runs[0].run_dir == tmp_path / "base__E" / "c0.5" / "seed0"
+    assert runs[0].run_dir == tmp_path / "base-odd_even__E" / "c0.5" / "seed0"
     assert runs[0].cfg is not runs[1].cfg
 
 
 def test_default_seed_and_name(tmp_path):
     runs = sweep.expand(["configs/base.yaml", "configs/vehicle/weak.yaml"], results_root=tmp_path)
-    assert len(runs) == 1 and runs[0].seed == 0 and runs[0].name == "vehicle-weak__B"
+    assert len(runs) == 1 and runs[0].seed == 0 and runs[0].name == "vehicle-weak-odd_even__B"
 
 
 def test_smoke_subset(tmp_path):
     runs = sweep.expand(["configs/base.yaml"], grid={"problem.c": [0.5, 1]}, seeds=[3, 4], smoke=True, results_root=tmp_path)
     assert len(runs) == 1 and runs[0].seed == 3
-    assert runs[0].run_dir == tmp_path / "smoke" / "base__B" / "c0.5" / "seed3"
+    assert runs[0].run_dir == tmp_path / "smoke" / "base-odd_even__B" / "c0.5" / "seed3"
 
 
 def test_resume_guard(tmp_path):
@@ -59,26 +77,30 @@ def test_run_plan_counts():
 
 
 def test_finished_runs_keep_their_hash():
-    """Hashes of runs finished on 29 and 30 December 2026. A changed default would start them all again."""
+    """Hashes of runs finished on 29 and 30 December 2026, with both maps. A changed default would start them all again."""
     from stage import stage_runs
 
-    runs = {(r.name, r.seed): config_hash(r.cfg) for r in stage_runs("2")}
-    assert runs["vehicle-weak__B", 4] == "b3699298b15c4c25"
-    assert runs["magnet-default__S", 0] == "3fb2fff04ef23cdf"
-    assert runs["vehicle-default__S", 0] == "12319db6de7f7936"
+    runs = {(r.name, sweep.slug(r.grid_point), r.seed): config_hash(r.cfg) for stage in "123" for r in stage_runs(stage)}
+    assert runs["pilot-default__B", "default", 0] == "32a5e08d4b27d7c6"
+    assert runs["vehicle-default__B", "c0.5", 2] == "0f7e28cf3539779d"
+    assert runs["vehicle-weak__B", "default", 4] == "b3699298b15c4c25"
+    assert runs["magnet-default__S", "default", 0] == "3fb2fff04ef23cdf"
+    assert runs["vehicle-default__S", "c1", 0] == "12319db6de7f7936"
+    assert runs["magnet-odd_even__B", "default", 0] == "fc4e73d8f1480c47"
+    assert runs["magnet-odd_even__F3", "default", 4] == "99226858961dd669"
+    assert runs["vehicle-odd_even__E", "c1", 3] == "8eb9545506127a04"
 
 
-def test_plan_of_the_odd_even_map():
-    """Stage 3 repeats the magnet and the vehicle at c = 1 with the split map, for all arms, in its own folders."""
+def test_main_plan_repeats_the_experiments_of_stages_1_and_2():
+    """Stage 3 differs from stages 1 and 2 in the map alone. Left out: the unit test, the Euler ablation, and arm S, which has no map."""
     from stage import stage_runs
 
-    runs, old = stage_runs("3"), stage_runs("1") + stage_runs("2")
-    assert len(runs) == 80 and all(r.cfg["map"] == {"small_step": "second_order", "split": "odd_even"} for r in runs)
-    assert len({r.run_dir for r in runs + old}) == len(runs + old)
-    assert {(r.name, r.seed) for r in stage_runs("3", ["magnet_b"])} == {("magnet-odd_even__B", s) for s in range(5)}
-    # apart from the switch, every run equals its counterpart of stages 1 and 2
-    plain = {config_hash(r.cfg) for r in old}
-    assert all(config_hash({**r.cfg, "map": {"small_step": "second_order"}}) in plain for r in runs)
+    new, old = stage_runs("3"), stage_runs("1") + stage_runs("2")
+    assert len(new) == 120 and all(r.cfg["map"] == ODD_EVEN for r in new)
+    assert len({r.run_dir for r in new + old}) == len(new + old)
+    old = [r for r in old if r.cfg["problem"]["name"] != "pilot" and r.cfg["arm"] != "S" and r.cfg["map"]["small_step"] == "second_order"]
+    rest = [sorted(config_hash({**r.cfg, "map": None}) for r in runs) for runs in (new, old)]
+    assert rest[0] == rest[1]
 
 
 def test_job_file():

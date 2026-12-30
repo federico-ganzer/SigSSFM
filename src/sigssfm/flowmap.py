@@ -1,23 +1,22 @@
 """The signature-input flow map.
 
-    Psi(x, h, z) = Phi(x, h, z) + h^(3/2) [ f(x, h, z) + G(x, h, z) zeta_0 ]
+    Psi(x, h, z) = Phi(x, h, z) + h^(3/2) N_odd(x, h, z) + h^2 N_even(x, h, z)
+    N(x, h, z)   = f(x, h, z) + G(x, h, z) zeta_0,    N_odd, N_even = [N(z) -+ N(z of the path -W)] / 2
     Phi(x, h, z) = x + h V0 + sqrt(h) sum_i V_i zeta_0^i + h/2 sum_ij (DV_j V_i) zeta_0^i zeta_0^j
                      + h/2 sum_{i<j} alpha^ij [V_i, V_j]
 
-Phi is the known second-order step, f and G are networks on (x, sqrt h, log h, z). For the magnet the
-increments add up to one rotation vector, so |m| = 1 holds exactly (problems/magnet.py).
+Phi is the known second-order step, f and G are networks on (x, sqrt h, log h, z). N_odd is the part of their output that
+changes sign with the noise, N_even the part that does not. In the expansion of the true map in sqrt(h), the term of order
+h^(k/2) has the parity of k, so after the known step the odd part starts at h^(3/2) and the even part at h^2. Each map
+step calls the networks twice. For the magnet the increments add up to one rotation vector, so |m| = 1 holds exactly
+(problems/magnet.py).
 
-small_step = "euler" replaces Phi by the Euler-Maruyama step, whose error is of order h, and the factor
+Without the key `split` in the config the map is the plain one, Psi = Phi + h^(3/2) N, with one call per step. It was the
+map of the protocol until 30 December 2026 (stages 1 and 2). Its even part has a mean over the noise, which is a drift
+error of order sqrt(h).
+
+small_step = "euler" replaces Phi in the plain map by the Euler-Maruyama step, whose error is of order h, and the factor
 h^(3/2) by h. This is SSFM's own small step, kept for the target ablation.
-
-split = "odd_even" (variant, second-order step only) splits the network output N = f + G zeta_0 into the part that
-changes sign with the noise and the part that does not:
-
-    Psi = Phi + h^(3/2) N_odd + h^2 N_even,    N_odd, N_even = [N(z) -+ N(z of the path -W)] / 2
-
-In the expansion of the true map in sqrt(h), the term of order h^(k/2) has the parity of k, so after the known step
-the even part starts at h^2. With h^(3/2) in front of it, its mean over the noise is a drift error of order sqrt(h).
-Each map step calls the networks twice.
 """
 
 from __future__ import annotations
@@ -78,7 +77,8 @@ def make_map(problem, small_step: str = "second_order", signs=None):
     phi(x, h, zeta0, alpha)          the known step
     psi(net, x, h, zeta0, alpha, z)  the flow map
     Shapes: x (n, m), h (n,), zeta0 (n, d), alpha (n, d(d-1)/2), z (n, q).
-    signs (q,): split the network output into its odd and even part; the inputs of the path -W are signs * z."""
+    signs (q,): the inputs of the path -W are signs * z, which splits the network output into its odd and even part.
+    None: the plain map."""
     if signs is not None and small_step != "second_order":
         raise ValueError(f"the odd/even split is defined for the second-order step only, not for {small_step!r}")
     power = 1.5 if small_step == "second_order" else 1.0
@@ -97,7 +97,7 @@ def make_map(problem, small_step: str = "second_order", signs=None):
 
 
 def map_from_config(problem, arm, cfg_map: dict):
-    """(phi, psi) of a run, from the `map` section of its config. Without the key `split` the map is the plain one."""
+    """(phi, psi) of a run, from the `map` section of its config."""
     split = cfg_map.get("split")
     if split not in SPLITS:
         raise ValueError(f"unknown split {split!r}; have {SPLITS}")

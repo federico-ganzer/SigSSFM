@@ -23,22 +23,28 @@ def load_yaml(path: str | Path) -> dict:
 
 
 def deep_merge(base: dict, over: dict) -> dict:
+    """`over` on top of `base`. A key that `over` sets to null is taken out."""
     out = copy.deepcopy(base)
     for k, v in (over or {}).items():
-        if isinstance(v, dict) and isinstance(out.get(k), dict):
-            out[k] = deep_merge(out[k], v)
+        if v is None:
+            out.pop(k, None)
+        elif isinstance(v, dict):
+            out[k] = deep_merge(out[k] if isinstance(out.get(k), dict) else {}, v)
         else:
             out[k] = copy.deepcopy(v)
     return out
 
 
 def set_dotted(cfg: dict, dotted: str, value: Any) -> dict:
-    """set_dotted(cfg, "problem.c", 0.5)."""
+    """set_dotted(cfg, "problem.c", 0.5). None takes the key out."""
     cur = cfg
     keys = dotted.split(".")
     for k in keys[:-1]:
         cur = cur.setdefault(k, {})
-    cur[keys[-1]] = value
+    if value is None:
+        cur.pop(keys[-1], None)
+    else:
+        cur[keys[-1]] = value
     return cfg
 
 

@@ -149,7 +149,7 @@ def main(argv=None) -> int:
         runs = [seen.setdefault((r.name, sweep.slug(r.grid_point)), r) for r in runs if (r.name, sweep.slug(r.grid_point)) not in seen]
     if a.list:
         for i, r in enumerate(runs):
-            print(f"{i:3d}  {'done' if sweep.is_done(r) else '    '}  {r.name:24s} {sweep.slug(r.grid_point):8s} seed{r.seed}")
+            print(f"{i:3d}  {'done' if sweep.is_done(r) else '    '}  {r.name:26s} {sweep.slug(r.grid_point):8s} seed{r.seed}")
         n = sum(sweep.is_done(r) for r in runs)
         print(f"{len(runs)} runs ({sum(r.cfg['arm'] != 'S' for r in runs)} with a network), {n} finished")
         return 0
