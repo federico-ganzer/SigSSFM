@@ -16,7 +16,7 @@ from pathlib import Path
 import numpy as np
 from matplotlib.lines import Line2D
 from matplotlib.ticker import FuncFormatter, LogLocator, NullFormatter
-from summary import KS, collect, ordered
+from summary import KS, SPLIT, collect, ordered
 
 from sigssfm import plot_style
 from sigssfm.config import ROOT
@@ -27,6 +27,8 @@ MARKERS = {"A0": "o", "A0p": "s", "B": "D", "B-euler": "d", "C": "^", "D": "v", 
 
 def title(problem: str) -> str:
     """'vehicle(T=1, c=1, sigma_v=0.5, ...)' -> 'Vehicle, c = 1'."""
+    if problem.endswith(SPLIT):
+        return title(problem.removesuffix(SPLIT)) + SPLIT
     name, _, rest = problem.partition("(")
     par = dict(re.findall(r"(\w+)=([^,)]+)", rest))
     if name == "vehicle":

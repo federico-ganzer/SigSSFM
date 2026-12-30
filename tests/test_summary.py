@@ -14,13 +14,13 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import summary  # noqa: E402
 
 
-def _run(root, arm, seed, err, smoke=False, status="done"):
-    d = root / f"x__{arm}" / "default" / f"seed{seed}"
+def _run(root, arm, seed, err, smoke=False, status="done", split=None):
+    d = root / f"{split or 'x'}__{arm}" / "default" / f"seed{seed}"
     d.mkdir(parents=True)
     K = {str(k): {"error": e, "error_pct": 100 * e, "floor_pct": None, "learning": None} for k, e in err.items()}
     rec = {"problem": "p", "arm": arm, "seed": seed, "status": status, "spread": 1.0, "smoke": smoke, "K": K, "train_seconds": 60.0}
     (d / "final.json").write_text(json.dumps(rec))
-    (d / "config.yaml").write_text(yaml.safe_dump({"map": {"small_step": "second_order"}}))
+    (d / "config.yaml").write_text(yaml.safe_dump({"map": {"small_step": "second_order", **({"split": split} if split else {})}}))
 
 
 def test_pairs_and_interval(tmp_path, capsys):
@@ -61,3 +61,27 @@ def test_steps_needed():
     assert summary.steps_needed(solver, 0.1) == pytest.approx(10.0)
     assert summary.steps_needed(solver, 0.01) == float("inf")
     assert summary.steps_needed(solver, 2.0) == 1.0
+
+
+def test_the_split_map_is_a_system_of_its_own_and_is_paired_with_the_plain_map(tmp_path, capsys):
+    ks = (1, 2, 4, 8)
+    for s in range(5):
+        for arm, plain, split in (("A0", 0.20, 0.10), ("B", 0.10, 0.02)):
+            _run(tmp_path, arm, s, dict.fromkeys(ks, plain * (1 + 0.01 * s)))
+            _run(tmp_path, arm, s, dict.fromkeys(ks, split * (1 + 0.01 * s)), split="odd_even")
+    rows = summary.collect(tmp_path)
+    ratio = {(c["problem"], c["arm"], c["against"]): c["ratio"] for c in summary.compare(rows) if c["K"] == 4}
+    assert ratio["p", "B", "A0"] == pytest.approx(0.5) and ratio["p, odd/even map", "B", "A0"] == pytest.approx(0.2)
+    m = {(c["problem"], c["arm"]): c for c in summary.compare_maps(rows) if c["K"] == 4}
+    assert m["p", "A0"]["ratio"] == pytest.approx(0.5) and m["p", "B"]["ratio"] == pytest.approx(0.2)
+    assert m["p", "B"]["seeds"] == m["p", "B"]["seeds_lower"] == 5
+    summary.print_tables(rows, summary.compare(rows))
+    assert "Odd/even map against the plain map" in capsys.readouterr().out
+
+
+def test_figure_titles_name_the_split_map():
+    import plot
+
+    assert plot.title("magnet(T=4, delta=1, lam=0.1), odd/even map") == "Magnet, odd/even map"
+    assert plot.title("vehicle(T=1, c=1, sigma_v=0.5, sigma_w=1.0472), odd/even map") == "Vehicle, c = 1, odd/even map"
+    assert plot.title("magnet(T=4, delta=1, lam=0.1)") == "Magnet"

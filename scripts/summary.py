@@ -12,6 +12,9 @@ one arm better is fixed in advance: the interval excludes 1 and at least 4 of 5 
 The last table is for the second part of H1: the gain error(A0)^2 - error(B)^2 of every system, paired by
 seed, next to the same difference of the floors. On the vehicle it should grow with c. Equal learning
 errors in the two arms cancel in it, which they do not in the ratio.
+
+Runs with the split map (map.split = odd_even) form systems of their own, named "..., odd/even map". One more table
+pairs every arm of them with the same arm and seed of the plain map.
 """
 
 from __future__ import annotations
@@ -33,6 +36,7 @@ KS = (1, 2, 4, 8)
 # (arm, against, which question the pair answers)
 PAIRS = [("B", "A0", "H1"), ("B", "A0p", "H1"), ("B", "C", "H2a"), ("B", "D", "H2a"), ("E", "B", "H2b"),
          ("F2", "A0", "basis"), ("F2", "B", "basis"), ("F3", "E", "basis"), ("B-euler", "B", "target")]  # fmt: skip
+SPLIT = ", odd/even map"  # added to the name of the system
 ORDER = ["A0", "A0p", "B", "B-euler", "C", "D", "E", "F2", "F3", "S"]
 
 
@@ -47,8 +51,9 @@ def collect(root: Path) -> list[dict]:
             continue
         cfg = yaml.safe_load((f.parent / "config.yaml").read_text(encoding="utf-8"))
         arm = rec["arm"] + ("-euler" if cfg["map"]["small_step"] == "euler" else "")
+        problem = rec["problem"] + (SPLIT if cfg["map"].get("split") == "odd_even" else "")
         for K, v in rec["K"].items():
-            rows.append({"problem": rec["problem"], "arm": arm, "K": int(K), "seed": rec["seed"], "status": rec["status"],
+            rows.append({"problem": problem, "arm": arm, "K": int(K), "seed": rec["seed"], "status": rec["status"],
                          "error": v["error"], "error_pct": v["error_pct"], "floor_pct": v.get("floor_pct"),
                          "learning_pct": None if v.get("learning") is None else 100 * v["learning"] / rec["spread"],
                          "train_seconds": rec.get("train_seconds"), "us_per_map_step": rec.get("us_per_map_step"),
@@ -58,6 +63,15 @@ def collect(root: Path) -> list[dict]:
 
 def ordered(arms) -> list[str]:
     return sorted(set(arms), key=lambda a: (ORDER.index(a) if a in ORDER else 99, a))
+
+
+def paired_ratio(new, old) -> dict:
+    """Ratio of the errors new / old, paired: geometric mean, 95% t interval, pairs below 1."""
+    d = np.log(np.asarray(new) / np.asarray(old))
+    n = len(d)
+    half = stats.t.ppf(0.975, n - 1) * d.std(ddof=1) / n**0.5 if n > 1 else float("nan")
+    return {"seeds": n, "ratio": float(np.exp(d.mean())), "low": float(np.exp(d.mean() - half)),
+            "high": float(np.exp(d.mean() + half)), "seeds_lower": int((d < 0).sum())}  # fmt: skip
 
 
 def compare(rows: list[dict]) -> list[dict]:
@@ -70,12 +84,23 @@ def compare(rows: list[dict]) -> list[dict]:
                 seeds = sorted(s for (p, a, k, s) in err if (p, a, k) == (problem, arm, K) and (problem, ref, K, s) in err)
                 if not seeds:
                     continue
-                d = np.log([err[problem, arm, K, s] / err[problem, ref, K, s] for s in seeds])
-                n = len(d)
-                half = stats.t.ppf(0.975, n - 1) * d.std(ddof=1) / n**0.5 if n > 1 else float("nan")
-                out.append({"problem": problem, "question": question, "arm": arm, "against": ref, "K": K, "seeds": n,
-                            "ratio": float(np.exp(d.mean())), "low": float(np.exp(d.mean() - half)),
-                            "high": float(np.exp(d.mean() + half)), "seeds_lower": int((d < 0).sum())})  # fmt: skip
+                out.append({"problem": problem, "question": question, "arm": arm, "against": ref, "K": K,
+                            **paired_ratio(*([err[problem, a, K, s] for s in seeds] for a in (arm, ref)))})  # fmt: skip
+    return out
+
+
+def compare_maps(rows: list[dict]) -> list[dict]:
+    """The split map against the plain map: paired ratios for every arm with common seeds."""
+    err = {(r["problem"], r["arm"], r["K"], r["seed"]): r["error"] for r in rows if r["status"] == "done"}
+    out = []
+    for problem in dict.fromkeys(r["problem"] for r in rows if r["problem"].endswith(SPLIT)):
+        plain = problem.removesuffix(SPLIT)
+        for arm in ordered(r["arm"] for r in rows if r["problem"] == problem):
+            for K in KS:
+                seeds = sorted(s for (p, a, k, s) in err if (p, a, k) == (problem, arm, K) and (plain, arm, K, s) in err)
+                if seeds:
+                    out.append({"problem": plain, "question": "map", "arm": arm, "against": f"{arm}, plain map", "K": K,
+                                **paired_ratio(*([err[p, arm, K, s] for s in seeds] for p in (problem, plain)))})  # fmt: skip
     return out
 
 
@@ -178,6 +203,11 @@ def print_tables(rows: list[dict], pairs: list[dict]) -> None:
             body.append([problem, *cells])
         print("\n### Gain of the area, A0^2 - B^2\n\nSquared % of the spread, paired by seed: mean (95% interval), seeds above 0, and [floors].\n")
         table(["System", *[f"K = {K}" for K in KS]], body)
+    maps = {(c["problem"], c["arm"], c["K"]): c for c in compare_maps(rows)}
+    if maps:
+        print("\n### Odd/even map against the plain map\n\nRatio of path errors, same arm, paired by seed: geometric mean (95% interval), seeds below 1.\n")
+        body = [[p, a, *(ratio_text(maps.get((p, a, K))) for K in KS)] for p, a in dict.fromkeys((p, a) for p, a, _ in maps)]
+        table(["System", "Arm", *[f"K = {K}" for K in KS]], body)
     bad = sorted({(r["run"], r["status"]) for r in rows if r["status"] != "done"})
     if bad:
         print("\nStopped or halted, left out of all tables: " + ", ".join(f"{a} ({b})" for a, b in bad))
@@ -196,7 +226,7 @@ def main(argv=None) -> int:
         return 0
     pairs = compare(rows)
     print_tables(rows, pairs)
-    for name, data in (("summary.csv", rows), ("comparisons.csv", pairs)):
+    for name, data in (("summary.csv", rows), ("comparisons.csv", pairs + compare_maps(rows))):
         if data:
             with open(root / name, "w", newline="", encoding="utf-8") as fh:
                 w = csv.DictWriter(fh, fieldnames=list(data[0]))
