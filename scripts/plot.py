@@ -3,6 +3,7 @@
     uv run python scripts/plot.py                         all finished runs
     uv run python scripts/plot.py --only magnet --arms A0 B C E
 
+Runs of the plain map, which was the main one for stages 1 and 2, have panels of their own.
 Writes results/figures/path_error.pdf and .png (--name for another file name).
 """
 
@@ -16,7 +17,7 @@ from pathlib import Path
 import numpy as np
 from matplotlib.lines import Line2D
 from matplotlib.ticker import FuncFormatter, LogLocator, NullFormatter
-from summary import KS, SPLIT, collect, ordered
+from summary import KS, PLAIN, collect, ordered
 
 from sigssfm import plot_style
 from sigssfm.config import ROOT
@@ -27,8 +28,8 @@ MARKERS = {"A0": "o", "A0p": "s", "B": "D", "B-euler": "d", "C": "^", "D": "v", 
 
 def title(problem: str) -> str:
     """'vehicle(T=1, c=1, sigma_v=0.5, ...)' -> 'Vehicle, c = 1'."""
-    if problem.endswith(SPLIT):
-        return title(problem.removesuffix(SPLIT)) + SPLIT
+    if problem.endswith(PLAIN):
+        return title(problem.removesuffix(PLAIN)) + PLAIN
     name, _, rest = problem.partition("(")
     par = dict(re.findall(r"(\w+)=([^,)]+)", rest))
     if name == "vehicle":

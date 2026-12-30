@@ -63,7 +63,8 @@ def test_steps_needed():
     assert summary.steps_needed(solver, 2.0) == 1.0
 
 
-def test_the_split_map_is_a_system_of_its_own_and_is_paired_with_the_plain_map(tmp_path, capsys):
+def test_the_plain_map_is_a_system_of_its_own(tmp_path, capsys):
+    """Runs of the main map carry the bare name of the system. Each arm of them is paired with the same arm of the plain map."""
     ks = (1, 2, 4, 8)
     for s in range(5):
         for arm, plain, split in (("A0", 0.20, 0.10), ("B", 0.10, 0.02)):
@@ -71,17 +72,32 @@ def test_the_split_map_is_a_system_of_its_own_and_is_paired_with_the_plain_map(t
             _run(tmp_path, arm, s, dict.fromkeys(ks, split * (1 + 0.01 * s)), split="odd_even")
     rows = summary.collect(tmp_path)
     ratio = {(c["problem"], c["arm"], c["against"]): c["ratio"] for c in summary.compare(rows) if c["K"] == 4}
-    assert ratio["p", "B", "A0"] == pytest.approx(0.5) and ratio["p, odd/even map", "B", "A0"] == pytest.approx(0.2)
-    m = {(c["problem"], c["arm"]): c for c in summary.compare_maps(rows) if c["K"] == 4}
-    assert m["p", "A0"]["ratio"] == pytest.approx(0.5) and m["p", "B"]["ratio"] == pytest.approx(0.2)
-    assert m["p", "B"]["seeds"] == m["p", "B"]["seeds_lower"] == 5
+    assert ratio["p", "B", "A0"] == pytest.approx(0.2) and ratio["p, plain map", "B", "A0"] == pytest.approx(0.5)
+    m = {(c["problem"], c["arm"], c["against"]): c for c in summary.compare_maps(rows) if c["K"] == 4}
+    assert m["p", "A0", "A0, plain map"]["ratio"] == pytest.approx(0.5) and m["p", "B", "B, plain map"]["ratio"] == pytest.approx(0.2)
+    assert m["p", "B", "B, plain map"]["seeds"] == m["p", "B", "B, plain map"]["seeds_lower"] == 5
     summary.print_tables(rows, summary.compare(rows))
-    assert "Odd/even map against the plain map" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "Main map against the plain map" in out
+    assert out.index("### p\n") < out.index("### p, plain map\n")  # main results first
 
 
-def test_figure_titles_name_the_split_map():
+def test_the_solver_belongs_to_both_maps(tmp_path, capsys):
+    """Arm S has no map: one table of its errors, and its steps to the error of each map for both maps."""
+    _run(tmp_path, "S", 0, {k: 1.0 / k for k in (1, 2, 4, 8, 16, 32, 64)})
+    _run(tmp_path, "B", 0, dict.fromkeys((1, 2, 4, 8), 0.10))
+    _run(tmp_path, "B", 0, dict.fromkeys((1, 2, 4, 8), 0.05), split="odd_even")
+    rows = summary.collect(tmp_path)
+    assert {r["problem"] for r in rows if r["arm"] == "S"} == {"p"}
+    summary.print_tables(rows, summary.compare(rows))
+    main, plain = capsys.readouterr().out.split("### p, plain map\n")
+    assert "| B | 20 | 20 | 20 | 20 |" in main and "| B | 10 | 10 | 10 | 10 |" in plain
+    assert "Solver with the inputs of B" in main and "Solver with the inputs of B" not in plain
+
+
+def test_figure_titles_name_the_plain_map():
     import plot
 
-    assert plot.title("magnet(T=4, delta=1, lam=0.1), odd/even map") == "Magnet, odd/even map"
-    assert plot.title("vehicle(T=1, c=1, sigma_v=0.5, sigma_w=1.0472), odd/even map") == "Vehicle, c = 1, odd/even map"
+    assert plot.title("magnet(T=4, delta=1, lam=0.1), plain map") == "Magnet, plain map"
+    assert plot.title("vehicle(T=1, c=1, sigma_v=0.5, sigma_w=1.0472), plain map") == "Vehicle, c = 1, plain map"
     assert plot.title("magnet(T=4, delta=1, lam=0.1)") == "Magnet"

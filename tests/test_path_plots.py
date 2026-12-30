@@ -17,7 +17,7 @@ from sigssfm.problems import make_problem
 from sigssfm.signature import strat
 
 sys.path.insert(0, str(ROOT / "scripts"))
-from path_plots import Map, map_states, redraw  # noqa: E402
+from path_plots import Map, main, map_states, redraw  # noqa: E402
 
 
 @pytest.mark.parametrize("name", ["A0", "A0p", "B"])
@@ -44,3 +44,10 @@ def test_redraw_keeps_the_inputs_and_varies_the_area():
     np.testing.assert_allclose(strat.legendre(new[7], 3), jnp.broadcast_to(strat.legendre(w[7:8], 3), (200, 3, 2)), atol=1e-12)
     var = jnp.var(strat.area_of_polygon(new), axis=1, ddof=1).mean()
     assert abs(float(var) - 1 / 5) < 0.015
+
+
+@pytest.mark.parametrize("args,folder", [([], "vehicle-odd_even__A0"), (["--runs", "vehicle-default"], "vehicle-default__A0")])
+def test_missing_runs_are_named(tmp_path, args, folder):
+    """The figures show the main map unless told otherwise, and say which runs they need."""
+    with pytest.raises(SystemExit, match=folder):
+        main(["--results", str(tmp_path), *args])

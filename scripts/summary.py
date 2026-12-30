@@ -13,8 +13,9 @@ The last table is for the second part of H1: the gain error(A0)^2 - error(B)^2 o
 seed, next to the same difference of the floors. On the vehicle it should grow with c. Equal learning
 errors in the two arms cancel in it, which they do not in the ratio.
 
-Runs with the split map (map.split = odd_even) form systems of their own, named "..., odd/even map". One more table
-pairs every arm of them with the same arm and seed of the plain map.
+Runs of the main map (map.split = odd_even in the config) carry the bare name of the system. Runs of the plain map, which
+was the main one for stages 1 and 2, form systems of their own, named "..., plain map". One more table pairs every arm of
+the main map with the same arm and seed of the plain map. Arm S has no map and serves both.
 """
 
 from __future__ import annotations
@@ -36,7 +37,7 @@ KS = (1, 2, 4, 8)
 # (arm, against, which question the pair answers)
 PAIRS = [("B", "A0", "H1"), ("B", "A0p", "H1"), ("B", "C", "H2a"), ("B", "D", "H2a"), ("E", "B", "H2b"),
          ("F2", "A0", "basis"), ("F2", "B", "basis"), ("F3", "E", "basis"), ("B-euler", "B", "target")]  # fmt: skip
-SPLIT = ", odd/even map"  # added to the name of the system
+PLAIN = ", plain map"  # added to the name of the system
 ORDER = ["A0", "A0p", "B", "B-euler", "C", "D", "E", "F2", "F3", "S"]
 
 
@@ -51,7 +52,7 @@ def collect(root: Path) -> list[dict]:
             continue
         cfg = yaml.safe_load((f.parent / "config.yaml").read_text(encoding="utf-8"))
         arm = rec["arm"] + ("-euler" if cfg["map"]["small_step"] == "euler" else "")
-        problem = rec["problem"] + (SPLIT if cfg["map"].get("split") == "odd_even" else "")
+        problem = rec["problem"] + (PLAIN if rec["arm"] != "S" and not cfg["map"].get("split") else "")
         for K, v in rec["K"].items():
             rows.append({"problem": problem, "arm": arm, "K": int(K), "seed": rec["seed"], "status": rec["status"],
                          "error": v["error"], "error_pct": v["error_pct"], "floor_pct": v.get("floor_pct"),
@@ -63,6 +64,11 @@ def collect(root: Path) -> list[dict]:
 
 def ordered(arms) -> list[str]:
     return sorted(set(arms), key=lambda a: (ORDER.index(a) if a in ORDER else 99, a))
+
+
+def systems(rows: list[dict]) -> list[str]:
+    """Names of the systems, those of the main map first."""
+    return sorted(dict.fromkeys(r["problem"] for r in rows), key=lambda p: p.endswith(PLAIN))
 
 
 def paired_ratio(new, old) -> dict:
@@ -78,7 +84,7 @@ def compare(rows: list[dict]) -> list[dict]:
     """Paired ratios of path errors for every pair of arms with common seeds."""
     err = {(r["problem"], r["arm"], r["K"], r["seed"]): r["error"] for r in rows if r["status"] == "done"}
     out = []
-    for problem in dict.fromkeys(r["problem"] for r in rows):
+    for problem in systems(rows):
         for arm, ref, question in PAIRS:
             for K in KS:
                 seeds = sorted(s for (p, a, k, s) in err if (p, a, k) == (problem, arm, K) and (problem, ref, K, s) in err)
@@ -90,16 +96,16 @@ def compare(rows: list[dict]) -> list[dict]:
 
 
 def compare_maps(rows: list[dict]) -> list[dict]:
-    """The split map against the plain map: paired ratios for every arm with common seeds."""
+    """The main map against the plain map: paired ratios for every arm with common seeds."""
     err = {(r["problem"], r["arm"], r["K"], r["seed"]): r["error"] for r in rows if r["status"] == "done"}
     out = []
-    for problem in dict.fromkeys(r["problem"] for r in rows if r["problem"].endswith(SPLIT)):
-        plain = problem.removesuffix(SPLIT)
+    for problem in systems(rows):
+        plain = problem + PLAIN
         for arm in ordered(r["arm"] for r in rows if r["problem"] == problem):
             for K in KS:
                 seeds = sorted(s for (p, a, k, s) in err if (p, a, k) == (problem, arm, K) and (plain, arm, K, s) in err)
                 if seeds:
-                    out.append({"problem": plain, "question": "map", "arm": arm, "against": f"{arm}, plain map", "K": K,
+                    out.append({"problem": problem, "question": "map", "arm": arm, "against": arm + PLAIN, "K": K,
                                 **paired_ratio(*([err[p, arm, K, s] for s in seeds] for p in (problem, plain)))})  # fmt: skip
     return out
 
@@ -109,7 +115,7 @@ def gains(rows: list[dict]) -> list[dict]:
     zero, and the same difference of the floors (nan if a floor is missing)."""
     val = {(r["problem"], r["arm"], r["K"], r["seed"]): r for r in rows if r["status"] == "done"}
     out = []
-    for problem in dict.fromkeys(r["problem"] for r in rows):
+    for problem in systems(rows):
         for K in KS:
             seeds = sorted(s for (p, a, k, s) in val if (p, a, k) == (problem, "A0", K) and (problem, "B", K, s) in val)
             if not seeds:
@@ -151,7 +157,7 @@ def table(head: list[str], body: list[list[str]]) -> None:
 
 
 def print_tables(rows: list[dict], pairs: list[dict]) -> None:
-    for problem in dict.fromkeys(r["problem"] for r in rows):
+    for problem in systems(rows):
         done = [r for r in rows if r["problem"] == problem and r["status"] == "done"]
         maps = ordered(r["arm"] for r in done if r["arm"] != "S")
         by = defaultdict(list)
@@ -182,11 +188,11 @@ def print_tables(rows: list[dict], pairs: list[dict]) -> None:
                     body.append([question, f"{arm} / {ref}", *(ratio_text(c.get(K)) for K in KS)])
             print("\nRatio of path errors, paired by seed: geometric mean (95% interval), seeds below 1.\n")
             table(["Question", "Arms", *head], body)
-        solver = {r["K"]: r["error"] for r in done if r["arm"] == "S"}
-        if solver:
+        pct = {r["K"]: r["error_pct"] for r in done if r["arm"] == "S"}
+        if pct:
             print("\nSolver with the inputs of B and no network (S): path error in % of the spread at each number of steps.\n")
-            pct = {r["K"]: r["error_pct"] for r in done if r["arm"] == "S"}
             table([str(k) for k in sorted(pct)], [[f"{pct[k]:.3g}" for k in sorted(pct)]])
+        solver = {r["K"]: r["error"] for r in rows if r["arm"] == "S" and r["problem"] == problem.removesuffix(PLAIN) and r["status"] == "done"}
         if solver and maps:
             body = [[arm, *(f"{steps_needed(solver, float(np.mean([r['error'] for r in by[arm, K]]))):.0f}" if by[arm, K] else "-" for K in KS)] for arm in maps]
             print("\nDrift evaluations that S needs to reach the mean error of each map (one per step).\n")
@@ -205,7 +211,7 @@ def print_tables(rows: list[dict], pairs: list[dict]) -> None:
         table(["System", *[f"K = {K}" for K in KS]], body)
     maps = {(c["problem"], c["arm"], c["K"]): c for c in compare_maps(rows)}
     if maps:
-        print("\n### Odd/even map against the plain map\n\nRatio of path errors, same arm, paired by seed: geometric mean (95% interval), seeds below 1.\n")
+        print("\n### Main map against the plain map\n\nRatio of path errors, same arm, paired by seed: geometric mean (95% interval), seeds below 1.\n")
         body = [[p, a, *(ratio_text(maps.get((p, a, K))) for K in KS)] for p, a in dict.fromkeys((p, a) for p, a, _ in maps)]
         table(["System", "Arm", *[f"K = {K}" for K in KS]], body)
     bad = sorted({(r["run"], r["status"]) for r in rows if r["status"] != "done"})
