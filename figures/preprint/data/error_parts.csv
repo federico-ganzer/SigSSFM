@@ -1,0 +1,65 @@
+problem,arm,K,own_pct2
+"vehicle(T=1, c=1, sigma_v=0.5, sigma_w=1.0472)",A0,1,0.811091
+"vehicle(T=1, c=1, sigma_v=0.5, sigma_w=1.0472)",A0,2,0.367541
+"vehicle(T=1, c=1, sigma_v=0.5, sigma_w=1.0472)",A0,4,0.256237
+"vehicle(T=1, c=1, sigma_v=0.5, sigma_w=1.0472)",A0,8,0.117055
+"vehicle(T=1, c=1, sigma_v=0.5, sigma_w=1.0472)",A0p,1,0.994881
+"vehicle(T=1, c=1, sigma_v=0.5, sigma_w=1.0472)",A0p,2,0.44533
+"vehicle(T=1, c=1, sigma_v=0.5, sigma_w=1.0472)",A0p,4,0.306707
+"vehicle(T=1, c=1, sigma_v=0.5, sigma_w=1.0472)",A0p,8,0.141886
+"vehicle(T=1, c=1, sigma_v=0.5, sigma_w=1.0472)",B,1,0.587538
+"vehicle(T=1, c=1, sigma_v=0.5, sigma_w=1.0472)",B,2,0.317128
+"vehicle(T=1, c=1, sigma_v=0.5, sigma_w=1.0472)",B,4,0.212716
+"vehicle(T=1, c=1, sigma_v=0.5, sigma_w=1.0472)",B,8,0.0971096
+"vehicle(T=1, c=1, sigma_v=0.5, sigma_w=1.0472)",C,1,2.72966
+"vehicle(T=1, c=1, sigma_v=0.5, sigma_w=1.0472)",C,2,0.948064
+"vehicle(T=1, c=1, sigma_v=0.5, sigma_w=1.0472)",C,4,0.459474
+"vehicle(T=1, c=1, sigma_v=0.5, sigma_w=1.0472)",C,8,0.181444
+"vehicle(T=1, c=1, sigma_v=0.5, sigma_w=1.0472)",D,1,2.58862
+"vehicle(T=1, c=1, sigma_v=0.5, sigma_w=1.0472)",D,2,0.915101
+"vehicle(T=1, c=1, sigma_v=0.5, sigma_w=1.0472)",D,4,0.448382
+"vehicle(T=1, c=1, sigma_v=0.5, sigma_w=1.0472)",D,8,0.172501
+"vehicle(T=1, c=1, sigma_v=0.5, sigma_w=1.0472)",E,1,0.502828
+"vehicle(T=1, c=1, sigma_v=0.5, sigma_w=1.0472)",E,2,0.280421
+"vehicle(T=1, c=1, sigma_v=0.5, sigma_w=1.0472)",E,4,0.211981
+"vehicle(T=1, c=1, sigma_v=0.5, sigma_w=1.0472)",E,8,0.108033
+"vehicle(T=1, c=1, sigma_v=0.5, sigma_w=1.0472)",F2,1,0.701034
+"vehicle(T=1, c=1, sigma_v=0.5, sigma_w=1.0472)",F2,2,0.404639
+"vehicle(T=1, c=1, sigma_v=0.5, sigma_w=1.0472)",F2,4,0.268804
+"vehicle(T=1, c=1, sigma_v=0.5, sigma_w=1.0472)",F2,8,0.128623
+"vehicle(T=1, c=1, sigma_v=0.5, sigma_w=1.0472)",F3,1,0.891135
+"vehicle(T=1, c=1, sigma_v=0.5, sigma_w=1.0472)",F3,2,0.413857
+"vehicle(T=1, c=1, sigma_v=0.5, sigma_w=1.0472)",F3,4,0.281834
+"vehicle(T=1, c=1, sigma_v=0.5, sigma_w=1.0472)",F3,8,0.143204
+"magnet(T=4, delta=1, lam=0.1)",A0,1,43.297
+"magnet(T=4, delta=1, lam=0.1)",A0,2,17.5162
+"magnet(T=4, delta=1, lam=0.1)",A0,4,9.26939
+"magnet(T=4, delta=1, lam=0.1)",A0,8,3.40613
+"magnet(T=4, delta=1, lam=0.1)",A0p,1,60.0823
+"magnet(T=4, delta=1, lam=0.1)",A0p,2,23.1652
+"magnet(T=4, delta=1, lam=0.1)",A0p,4,11.3355
+"magnet(T=4, delta=1, lam=0.1)",A0p,8,4.15704
+"magnet(T=4, delta=1, lam=0.1)",B,1,45.1244
+"magnet(T=4, delta=1, lam=0.1)",B,2,18.4788
+"magnet(T=4, delta=1, lam=0.1)",B,4,10.1553
+"magnet(T=4, delta=1, lam=0.1)",B,8,3.87627
+"magnet(T=4, delta=1, lam=0.1)",C,1,85.0459
+"magnet(T=4, delta=1, lam=0.1)",C,2,29.9617
+"magnet(T=4, delta=1, lam=0.1)",C,4,13.6534
+"magnet(T=4, delta=1, lam=0.1)",C,8,4.84478
+"magnet(T=4, delta=1, lam=0.1)",D,1,78.1036
+"magnet(T=4, delta=1, lam=0.1)",D,2,28.1099
+"magnet(T=4, delta=1, lam=0.1)",D,4,12.5893
+"magnet(T=4, delta=1, lam=0.1)",D,8,4.38251
+"magnet(T=4, delta=1, lam=0.1)",E,1,48.1236
+"magnet(T=4, delta=1, lam=0.1)",E,2,18.8126
+"magnet(T=4, delta=1, lam=0.1)",E,4,9.88265
+"magnet(T=4, delta=1, lam=0.1)",E,8,3.80609
+"magnet(T=4, delta=1, lam=0.1)",F2,1,36.4511
+"magnet(T=4, delta=1, lam=0.1)",F2,2,15.5899
+"magnet(T=4, delta=1, lam=0.1)",F2,4,8.23307
+"magnet(T=4, delta=1, lam=0.1)",F2,8,3.05797
+"magnet(T=4, delta=1, lam=0.1)",F3,1,49.1925
+"magnet(T=4, delta=1, lam=0.1)",F3,2,18.5298
+"magnet(T=4, delta=1, lam=0.1)",F3,4,9.318
+"magnet(T=4, delta=1, lam=0.1)",F3,8,3.66026
