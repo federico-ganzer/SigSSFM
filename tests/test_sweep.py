@@ -103,6 +103,18 @@ def test_main_plan_repeats_the_experiments_of_stages_1_and_2():
     assert rest[0] == rest[1]
 
 
+def test_trial_of_plain_h_changes_the_step_input_alone():
+    """Stage 4 repeats arm B of stage 3 on the vehicle (c = 1) and the magnet, with networks that see h in place of sqrt h and log h."""
+    from stage import stage_runs
+
+    trial, main = stage_runs("4"), stage_runs("3")
+    assert len(trial) == 10 and all(r.cfg["net"]["step_input"] == "h" for r in trial)
+    assert not {r.run_dir for r in trial} & {r.run_dir for stage in "123" for r in stage_runs(stage)}
+    twins = [r for r in main if r.cfg["arm"] == "B" and (r.cfg["problem"]["name"] == "magnet" or r.grid_point == {"problem.c": 1})]
+    without = [{**r.cfg, "net": {k: v for k, v in r.cfg["net"].items() if k != "step_input"}} for r in trial]
+    assert sorted(map(config_hash, without)) == sorted(config_hash(r.cfg) for r in twins)
+
+
 def test_job_file():
     """The Slurm template renders for CPU arrays and for GPU jobs."""
     from submit import load_cluster, render

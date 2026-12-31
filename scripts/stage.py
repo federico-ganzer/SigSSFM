@@ -130,7 +130,7 @@ def main(argv=None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("stage", help="1, 2 or 3")
+    ap.add_argument("stage", help="1, 2, 3 or 4")
     ap.add_argument("--only", nargs="*", default=None, metavar="PART", help="parts of the stage, as named in configs/stages.yaml")
     ap.add_argument("--list", action="store_true", help="print the runs and exit")
     ap.add_argument("--jobs", type=int, default=1, help="runs at a time on this machine, one core each")
