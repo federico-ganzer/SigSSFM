@@ -14,13 +14,14 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import summary  # noqa: E402
 
 
-def _run(root, arm, seed, err, smoke=False, status="done", split=None):
-    d = root / f"{split or 'x'}__{arm}" / "default" / f"seed{seed}"
+def _run(root, arm, seed, err, smoke=False, status="done", split=None, step_input=None):
+    d = root / f"{split or 'x'}{step_input or ''}__{arm}" / "default" / f"seed{seed}"
     d.mkdir(parents=True)
     K = {str(k): {"error": e, "error_pct": 100 * e, "floor_pct": None, "learning": None} for k, e in err.items()}
     rec = {"problem": "p", "arm": arm, "seed": seed, "status": status, "spread": 1.0, "smoke": smoke, "K": K, "train_seconds": 60.0}
     (d / "final.json").write_text(json.dumps(rec))
-    (d / "config.yaml").write_text(yaml.safe_dump({"map": {"small_step": "second_order", **({"split": split} if split else {})}}))
+    cfg = {"map": {"small_step": "second_order", **({"split": split} if split else {})}, "net": {"step_input": step_input} if step_input else {}}
+    (d / "config.yaml").write_text(yaml.safe_dump(cfg))
 
 
 def test_pairs_and_interval(tmp_path, capsys):
@@ -101,3 +102,41 @@ def test_figure_titles_name_the_plain_map():
     assert plot.title("magnet(T=4, delta=1, lam=0.1), plain map") == "Magnet, plain map"
     assert plot.title("vehicle(T=1, c=1, sigma_v=0.5, sigma_w=1.0472), plain map") == "Vehicle, c = 1, plain map"
     assert plot.title("magnet(T=4, delta=1, lam=0.1)") == "Magnet"
+
+
+@pytest.mark.parametrize("args,panels", [([], ["p", "p, plain map"]), (["--map", "main"], ["p"]), (["--map", "plain"], ["p, plain map"])])
+def test_a_figure_can_show_one_map_only(tmp_path, monkeypatch, args, panels):
+    """--map keeps the panels of the main map or those of the plain map. Without it both are drawn."""
+    import plot
+
+    for split in ("odd_even", None):
+        _run(tmp_path, "B", 0, {k: 0.1 / k for k in (1, 2, 4, 8)}, split=split)
+    titles = []
+    monkeypatch.setattr(plot.plot_style, "savefig", lambda fig, *a: titles.extend(ax.get_title(loc="left") for ax in fig.axes if ax.get_visible()) or [])
+    assert plot.main(["--results", str(tmp_path), *args]) == 0
+    plot.plot_style.plt.close("all")
+    assert titles == panels
+
+
+def test_runs_that_see_plain_h_are_an_arm_of_their_own(tmp_path):
+    """They do not mix with the runs of the same arm and seed that see sqrt h and log h, and are paired with them."""
+    for s in range(5):
+        for step_input, e in ((None, 0.10), ("h", 0.05)):
+            _run(tmp_path, "B", s, dict.fromkeys((1, 2, 4, 8), e * (1 + 0.01 * s)), split="odd_even", step_input=step_input)
+    rows = summary.collect(tmp_path)
+    assert {r["arm"] for r in rows} == {"B", "B-h"} and {r["problem"] for r in rows} == {"p"}
+    (c,) = [c for c in summary.compare(rows) if c["K"] == 4]
+    assert (c["arm"], c["against"], c["seeds"]) == ("B-h", "B", 5) and c["ratio"] == pytest.approx(0.5)
+    assert summary.ordered(["C", "B-h", "B"]) == ["B", "B-h", "C"]
+
+
+def test_variants_of_an_arm_share_its_colour_and_not_its_marker(tmp_path, monkeypatch):
+    import plot
+
+    for step_input in (None, "h"):
+        _run(tmp_path, "B", 0, {k: 0.1 / k for k in (1, 2, 4, 8)}, split="odd_even", step_input=step_input)
+    seen = []
+    monkeypatch.setattr(plot.plot_style, "savefig", lambda fig, *a: seen.extend((ln.get_color(), ln.get_marker()) for ln in fig.axes[0].lines if ln.get_linestyle() == "-") or [])
+    assert plot.main(["--results", str(tmp_path)]) == 0
+    plot.plot_style.plt.close("all")
+    assert [c for c, _ in seen] == [plot.plot_style.color("B")] * 2 and len({m for _, m in seen}) == 2

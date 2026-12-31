@@ -2,8 +2,9 @@
 
     uv run python scripts/plot.py                         all finished runs
     uv run python scripts/plot.py --only magnet --arms A0 B C E
+    uv run python scripts/plot.py --only vehicle --map main --arms A0 A0p B
 
-Runs of the plain map, which was the main one for stages 1 and 2, have panels of their own.
+Runs of the plain map, which was the main one for stages 1 and 2, have panels of their own. --map keeps one of the two.
 Writes results/figures/path_error.pdf and .png (--name for another file name).
 """
 
@@ -23,7 +24,12 @@ from sigssfm import plot_style
 from sigssfm.config import ROOT
 
 SYSTEMS = ["pilot", "vehicle", "magnet"]  # order of the panels
-MARKERS = {"A0": "o", "A0p": "s", "B": "D", "B-euler": "d", "C": "^", "D": "v", "E": "P", "F2": "X", "F3": "*"}
+MARKERS = {"A0": "o", "A0p": "s", "B": "D", "B-euler": "d", "B-h": "h", "C": "^", "D": "v", "E": "P", "F2": "X", "F3": "*"}
+
+
+def colour(arm: str) -> str:
+    """A variant such as B-euler has the colour of its arm and a marker of its own."""
+    return plot_style.color(arm.partition("-")[0])
 
 
 def title(problem: str) -> str:
@@ -44,7 +50,7 @@ def rank(problem: str):
 
 def panel(ax, rows: list[dict], arms: list[str]) -> None:
     for arm in arms:
-        c, m = plot_style.color(arm.removesuffix("-euler")), MARKERS.get(arm, "o")
+        c, m = colour(arm), MARKERS.get(arm, "o")
         get = lambda K, key, arm=arm: [r[key] for r in rows if (r["arm"], r["K"]) == (arm, K)]  # noqa: E731
         Ks = [K for K in KS if get(K, "error_pct")]
         for K in Ks:
@@ -68,10 +74,12 @@ def main(argv=None) -> int:
     ap.add_argument("--results", default=str(ROOT / "results"))
     ap.add_argument("--only", default=None, help="only systems whose name contains this")
     ap.add_argument("--arms", nargs="*", default=None)
+    ap.add_argument("--map", choices=("main", "plain"), default=None, help="only the panels of this map")
     ap.add_argument("--name", default="path_error")
     a = ap.parse_args(argv)
     rows = [r for r in collect(Path(a.results)) if r["status"] == "done" and r["arm"] != "S" and (a.arms is None or r["arm"] in a.arms)]
     rows = [r for r in rows if a.only is None or a.only in r["problem"]]
+    rows = [r for r in rows if a.map is None or r["problem"].endswith(PLAIN) == (a.map == "plain")]
     problems = sorted({r["problem"] for r in rows}, key=rank)
     if not problems:
         print("no finished runs yet")
@@ -92,7 +100,7 @@ def main(argv=None) -> int:
         if i + cols >= len(problems):
             ax.set_xlabel("Map steps K")
     arms = ordered(r["arm"] for r in rows)
-    key = [Line2D([], [], color=plot_style.color(x.removesuffix("-euler")), marker=MARKERS.get(x, "o"), ms=4.5, label=x.replace("A0p", "A0+")) for x in arms]
+    key = [Line2D([], [], color=colour(x), marker=MARKERS.get(x, "o"), ms=4.5, label=x.replace("A0p", "A0+")) for x in arms]
     key.append(Line2D([], [], color="#555555", ls="--", lw=0.9, label="floor of the inputs"))
     fig.legend(handles=key, loc="outside lower center", ncols=min(len(key), 5 if cols > 1 else 3))
     for p in plot_style.savefig(fig, a.name, Path(a.results) / "figures"):

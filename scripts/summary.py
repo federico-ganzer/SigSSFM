@@ -16,6 +16,9 @@ errors in the two arms cancel in it, which they do not in the ratio.
 Runs of the main map (map.split = odd_even in the config) carry the bare name of the system. Runs of the plain map, which
 was the main one for stages 1 and 2, form systems of their own, named "..., plain map". One more table pairs every arm of
 the main map with the same arm and seed of the plain map. Arm S has no map and serves both.
+
+Variants of an arm have a name of their own. B-euler: B with the Euler-Maruyama step in place of the second-order step.
+B-h: B whose networks see the step length h itself in place of sqrt h and log h (net.step_input = h in the config).
 """
 
 from __future__ import annotations
@@ -36,9 +39,10 @@ from sigssfm.config import ROOT
 KS = (1, 2, 4, 8)
 # (arm, against, which question the pair answers)
 PAIRS = [("B", "A0", "H1"), ("B", "A0p", "H1"), ("B", "C", "H2a"), ("B", "D", "H2a"), ("E", "B", "H2b"),
-         ("F2", "A0", "basis"), ("F2", "B", "basis"), ("F3", "E", "basis"), ("B-euler", "B", "target")]  # fmt: skip
+         ("F2", "A0", "basis"), ("F2", "B", "basis"), ("F3", "E", "basis"), ("B-euler", "B", "target"),
+         ("B-h", "B", "step input")]  # fmt: skip
 PLAIN = ", plain map"  # added to the name of the system
-ORDER = ["A0", "A0p", "B", "B-euler", "C", "D", "E", "F2", "F3", "S"]
+ORDER = ["A0", "A0p", "B", "B-euler", "B-h", "C", "D", "E", "F2", "F3", "S"]
 
 
 def collect(root: Path) -> list[dict]:
@@ -51,7 +55,7 @@ def collect(root: Path) -> list[dict]:
         if rec.get("smoke"):
             continue
         cfg = yaml.safe_load((f.parent / "config.yaml").read_text(encoding="utf-8"))
-        arm = rec["arm"] + ("-euler" if cfg["map"]["small_step"] == "euler" else "")
+        arm = rec["arm"] + ("-euler" if cfg["map"]["small_step"] == "euler" else "") + ("-h" if cfg["net"].get("step_input") == "h" else "")
         problem = rec["problem"] + (PLAIN if rec["arm"] != "S" and not cfg["map"].get("split") else "")
         for K, v in rec["K"].items():
             rows.append({"problem": problem, "arm": arm, "K": int(K), "seed": rec["seed"], "status": rec["status"],
