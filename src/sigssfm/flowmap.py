@@ -17,6 +17,9 @@ error of order sqrt(h).
 
 small_step = "euler" replaces Phi in the plain map by the Euler-Maruyama step, whose error is of order h, and the factor
 h^(3/2) by h. This is SSFM's own small step, kept for the target ablation.
+
+step_input = "h" shows the networks the step length h itself, in units of time, in place of sqrt h and log h. For fixed z the
+exact N_odd and N_even are power series in h, so they settle as h goes to 0. h and sqrt h settle with them, log h does not.
 """
 
 from __future__ import annotations
@@ -30,6 +33,7 @@ from sigssfm.nets import make_mlp
 
 SMALL_STEPS = ("second_order", "euler")
 SPLITS = (None, "odd_even")
+STEP_INPUTS = {"sqrt_log": (jnp.sqrt, lambda h: jnp.log(h) / 3.0), "h": (lambda h: h,)}  # what the networks see of the step length
 
 
 def known_increment(problem, x, h, zeta0, alpha, small_step: str = "second_order"):
@@ -51,20 +55,24 @@ class Correction(eqx.Module):
     see: tuple[int, ...] = eqx.field(static=True)  # state components shown to the networks
     m: int = eqx.field(static=True)
     d: int = eqx.field(static=True)
+    step_input: str = eqx.field(static=True)
 
     @classmethod
-    def create(cls, problem, mean, std, width=64, depth=3, activation="silu", last_scale=0.1, *, key) -> "Correction":
-        n_in = len(problem.net) + 2 + len(mean)
+    def create(cls, problem, mean, std, width=64, depth=3, activation="silu", last_scale=0.1, step_input="sqrt_log", *, key) -> "Correction":
+        """The keywords are the keys of the `net` section of a config."""
+        if step_input not in STEP_INPUTS:
+            raise ValueError(f"unknown step_input {step_input!r}; have {[*STEP_INPUTS]}")
+        n_in = len(problem.net) + len(STEP_INPUTS[step_input]) + len(mean)
         kf, kG = jax.random.split(key)
         return cls(
             make_mlp(n_in, problem.m, width, depth, activation, last_scale, key=kf),
             make_mlp(n_in, problem.m * problem.d, width, depth, activation, last_scale, key=kG),
-            tuple(float(v) for v in mean), tuple(float(v) for v in std), tuple(problem.net), problem.m, problem.d,
+            tuple(float(v) for v in mean), tuple(float(v) for v in std), tuple(problem.net), problem.m, problem.d, step_input,
         )  # fmt: skip
 
     def __call__(self, x, h, zeta0, z):
         s = (z.astype(jnp.float32) - jnp.asarray(self.mean, jnp.float32)) / jnp.asarray(self.std, jnp.float32)
-        head = jnp.stack([jnp.sqrt(h), jnp.log(h) / 3.0])
+        head = jnp.stack([g(h) for g in STEP_INPUTS[self.step_input]])
         inp = jnp.concatenate([x[jnp.asarray(self.see)], head]).astype(jnp.float32)
         inp = jnp.concatenate([inp, s])
         G = self.G(inp).reshape(self.m, self.d).astype(x.dtype)

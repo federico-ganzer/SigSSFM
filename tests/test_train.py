@@ -60,3 +60,11 @@ def test_solver_arm(tmp_path):
     """Arm S trains nothing. Its error falls like h: the second-order step has strong order 1."""
     f = train(_cfg("arm=S", "solver.steps=[8,16,32]", "test.fine_steps=1024", "test.n_paths=2000", "test.n_quick=2000"), tmp_path / "s")
     assert f["slopes"]["16-32"] == pytest.approx(1.0, abs=0.15)
+
+
+def test_training_reads_the_network_settings(tmp_path):
+    """net.step_input = h takes one input away from both networks. A misspelt setting stops the run, which would else train the default."""
+    sizes = [train(_cfg("optim.steps=20", *over), tmp_path / str(i))["n_params"] for i, over in enumerate([(), ("net.step_input=h",)])]
+    assert sizes[0] - sizes[1] == 2 * 8  # two networks of width 8
+    with pytest.raises(TypeError, match="step_inputs"):
+        train(_cfg("net.step_inputs=h"), tmp_path / "misspelt")

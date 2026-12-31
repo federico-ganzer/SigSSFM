@@ -97,3 +97,17 @@ def test_split_map_keeps_unit_length_and_gets_gradients():
     assert float(jnp.abs(out - plain).max()) > 1e-3  # make_loss reads the switch
     g = eqx.filter_grad(lambda n: loss(n, net, jax.random.key(9), raw, state_pool(p, 0, 256, 4, 32))[0])(net)
     assert all(bool(jnp.isfinite(a).all()) for a in jax.tree.leaves(eqx.filter(g, eqx.is_array)))
+
+
+@pytest.mark.parametrize("option,features", [({}, lambda h: [h**0.5, np.log(h) / 3]), ({"step_input": "h"}, lambda h: [h])], ids=["default", "h"])
+def test_what_the_networks_see_of_the_step_length(option, features):
+    """sqrt(h) and log(h) / 3 by default, h itself with step_input = "h". The state comes before it, the noise inputs after it."""
+    p, h, x, z = Vehicle(), 0.01, np.array([0.3, -0.2, 1.1]), np.array([0.5, -1.0, 2.0])
+    net = Correction.create(p, np.zeros(3), np.ones(3), **option, key=jax.random.key(0))
+    seen = jnp.array([*x[list(p.net)], *features(h), *z], jnp.float32)
+    np.testing.assert_allclose(net(jnp.asarray(x), jnp.asarray(h), jnp.zeros(p.d), jnp.asarray(z)), net.f(seen), rtol=1e-6)
+
+
+def test_unknown_step_inputs_are_refused():
+    with pytest.raises(ValueError, match="step_input"):
+        Correction.create(Vehicle(), np.zeros(3), np.ones(3), step_input="log", key=jax.random.key(0))

@@ -155,8 +155,7 @@ def train(cfg: dict, run_dir: str | Path, smoke: bool = False, resume: bool = Tr
     bank = noise_bank(seed, arm.family, arm.N, int(N["n_paths"]), int(N["small_steps"]), problem.d)
     pool = state_pool(problem, seed, int(P["n_paths"]), int(P["times"]), int(P["small_steps"]))
     mean, std = standardisation(arm, bank, problem.d)
-    W = cfg["net"]
-    net = Correction.create(problem, mean, std, W["width"], W["depth"], W["activation"], W["last_scale"], key=derive(seed, "init"))
+    net = Correction.create(problem, mean, std, **cfg["net"], key=derive(seed, "init"))
     params, static = split(net)
     loss, psi = make_loss(problem, arm, cfg)
     opt, sched = make_optimizer(cfg)

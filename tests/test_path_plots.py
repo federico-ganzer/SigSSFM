@@ -1,5 +1,6 @@
 """Path figures: the rollout that keeps all states, and noise paths that share the inputs of A0."""
 
+import json
 import sys
 
 import equinox as eqx
@@ -7,17 +8,20 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+import yaml
 
 from sigssfm import evaluate
-from sigssfm.config import ROOT
+from sigssfm.config import ROOT, resolve
 from sigssfm.flowmap import Correction, make_map
 from sigssfm.inputs import ARMS, N_LEGENDRE, draw, n_inputs
 from sigssfm.keys import derive
+from sigssfm.nets import split
 from sigssfm.problems import make_problem
 from sigssfm.signature import strat
+from sigssfm.train import build_problem
 
 sys.path.insert(0, str(ROOT / "scripts"))
-from path_plots import Map, main, map_states, redraw  # noqa: E402
+from path_plots import Map, load_map, main, map_states, redraw  # noqa: E402
 
 
 @pytest.mark.parametrize("name", ["A0", "A0p", "B"])
@@ -51,3 +55,18 @@ def test_missing_runs_are_named(tmp_path, args, folder):
     """The figures show the main map unless told otherwise, and say which runs they need."""
     with pytest.raises(SystemExit, match=folder):
         main(["--results", str(tmp_path), *args])
+
+
+def test_a_run_is_loaded_with_its_own_network_settings(tmp_path):
+    """The networks are rebuilt from the config of the run, here one that shows them the step length h alone."""
+    small = ["net.width=8", "net.depth=1", "net.step_input=h", "noise.n_paths=512", "noise.small_steps=32"]
+    cfg = resolve([ROOT / "configs" / "base.yaml", ROOT / "configs" / "vehicle" / "default.yaml"], small)
+    q = n_inputs(ARMS["B"], 2)
+    net = Correction.create(build_problem(cfg), np.zeros(q), np.ones(q), 8, 1, step_input="h", key=derive(0, "test", 6))
+    (tmp_path / "ckpt").mkdir()
+    eqx.tree_serialise_leaves(tmp_path / "ckpt" / "teacher.eqx", split(net)[0])
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump(cfg))
+    (tmp_path / "final.json").write_text(json.dumps({"K": {"4": {"error": 0.1}}}))
+    m = load_map(tmp_path, {})
+    assert m.net.step_input == "h" and m.stored == {4: 0.1}
+    np.testing.assert_array_equal(m.net.f.layers[0].weight, net.f.layers[0].weight)

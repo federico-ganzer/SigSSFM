@@ -63,13 +63,13 @@ class Map(NamedTuple):
 def load_map(run_dir: Path, scaling: dict) -> Map:
     """The trained map of a run. `scaling` caches the input scaling of (seed, family, N), shared by all systems."""
     cfg = yaml.safe_load((run_dir / "config.yaml").read_text(encoding="utf-8"))
-    problem, arm, seed, W = build_problem(cfg), ARMS[cfg["arm"]], int(cfg["seed"]), cfg["net"]
+    problem, arm, seed = build_problem(cfg), ARMS[cfg["arm"]], int(cfg["seed"])
     key = (seed, arm.name, problem.d)
     if key not in scaling:
         n = min(N_SCALE, int(cfg["noise"]["n_paths"]))
         bank = noise_bank(seed, arm.family, arm.N, n, int(cfg["noise"]["small_steps"]), problem.d)
         scaling[key] = standardisation(arm, bank, problem.d)
-    net = Correction.create(problem, *scaling[key], W["width"], W["depth"], W["activation"], W["last_scale"], key=derive(seed, "init"))
+    net = Correction.create(problem, *scaling[key], **cfg["net"], key=derive(seed, "init"))
     params, static = split(net)
     net = eqx.combine(eqx.tree_deserialise_leaves(run_dir / "ckpt" / "teacher.eqx", params), static)
     final = json.loads((run_dir / "final.json").read_text(encoding="utf-8"))

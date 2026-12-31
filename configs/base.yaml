@@ -7,6 +7,8 @@ map:
   small_step: second_order  # second_order | euler (target ablation, plain map only: Euler-Maruyama step written in and matched)
   split: odd_even           # Phi + h^(3/2) N_odd + h^2 N_even. Without the key (configs/plain_map.yaml): Phi + h^(3/2) N
 net: {width: 64, depth: 3, activation: silu, last_scale: 0.1}   # f and G each; depth = hidden layers
+# The networks see the step length as sqrt h and log h. net.step_input: h shows them h itself (trial, stage 4). The key is
+# not set here, because a new key changes the hash of every finished run.
 optim: {steps: 20000, batch: 2048, lr: 3.0e-3, lr_final_ratio: 0.01, clip: 10.0, teacher_decay: 0.995}
 loss:
   eta: 0.75                 # share of the batch, and weight, of the matching term
