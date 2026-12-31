@@ -99,9 +99,9 @@ def test_split_map_keeps_unit_length_and_gets_gradients():
     assert all(bool(jnp.isfinite(a).all()) for a in jax.tree.leaves(eqx.filter(g, eqx.is_array)))
 
 
-@pytest.mark.parametrize("option,features", [({}, lambda h: [h**0.5, np.log(h) / 3]), ({"step_input": "h"}, lambda h: [h])], ids=["default", "h"])
+@pytest.mark.parametrize("option,features", [({}, lambda h: [h**0.5, np.log(h) / 3]), ({"step_input": "h"}, lambda h: [h])], ids=["without the key", "h"])
 def test_what_the_networks_see_of_the_step_length(option, features):
-    """sqrt(h) and log(h) / 3 by default, h itself with step_input = "h". The state comes before it, the noise inputs after it."""
+    """h itself with step_input = "h", the main protocol. sqrt(h) and log(h) / 3 without the key, as in stages 1 to 3. The state comes before it, the noise inputs after it."""
     p, h, x, z = Vehicle(), 0.01, np.array([0.3, -0.2, 1.1]), np.array([0.5, -1.0, 2.0])
     net = Correction.create(p, np.zeros(3), np.ones(3), **option, key=jax.random.key(0))
     seen = jnp.array([*x[list(p.net)], *features(h), *z], jnp.float32)

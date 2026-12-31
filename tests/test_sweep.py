@@ -9,6 +9,7 @@ from sigssfm.config import ROOT, config_hash, resolve
 sys.path.insert(0, str(ROOT / "scripts"))
 
 ODD_EVEN = {"small_step": "second_order", "split": "odd_even"}
+BASE, LOG_H, PLAIN = "configs/base.yaml", "configs/log_h.yaml", "configs/plain_map.yaml"
 
 
 def test_parse_grid():
@@ -24,12 +25,16 @@ def test_null_removes_a_key():
     assert resolve([without, {"new": {"a": 1, "b": None}}]) == {**without, "new": {"a": 1}}
 
 
-def test_protocol_is_the_odd_even_map(tmp_path):
-    """configs/base.yaml holds the main map, one layer gives back the plain one, and their runs go to different folders."""
-    (main,) = sweep.expand(["configs/base.yaml", "configs/magnet/default.yaml"], results_root=tmp_path)
-    assert main.cfg["map"] == ODD_EVEN and main.name == "magnet-odd_even__B"
-    (plain,) = sweep.expand(["configs/base.yaml", "configs/plain_map.yaml", "configs/magnet/default.yaml"], results_root=tmp_path)
-    assert plain.cfg["map"] == {"small_step": "second_order"} and plain.name == "magnet-default__B"
+def test_layers_give_back_the_earlier_protocols(tmp_path):
+    """configs/base.yaml holds the main protocol: odd/even map, networks that see h. One layer gives back that of stage 3, one that of
+    stages 1 and 2. Their runs go to different folders."""
+    one = lambda *layers: sweep.expand([*layers, "configs/magnet/default.yaml"], results_root=tmp_path)[0]  # noqa: E731
+    main, log_h, plain = one(BASE), one(BASE, LOG_H), one(BASE, PLAIN)
+    assert main.cfg["map"] == ODD_EVEN and main.cfg["net"]["step_input"] == "h" and main.name == "magnet-odd_even-h__B"
+    assert log_h.cfg["map"] == ODD_EVEN and "step_input" not in log_h.cfg["net"] and log_h.name == "magnet-odd_even__B"
+    assert plain.cfg["map"] == {"small_step": "second_order"} and "step_input" not in plain.cfg["net"] and plain.name == "magnet-default__B"
+    (mix,) = sweep.expand([BASE, "configs/magnet/default.yaml"], ["map.split=null"], results_root=tmp_path)
+    assert mix.name == "magnet-default-h__B"  # not the folder of stage 2
 
 
 def test_expand_grid_and_seeds(tmp_path):
@@ -38,19 +43,19 @@ def test_expand_grid_and_seeds(tmp_path):
     assert [r.seed for r in runs[:3]] == [0, 1, 2]
     assert runs[3].grid_point == {"problem.c": 1} and runs[3].cfg["problem"]["c"] == 1
     assert all(r.cfg["arm"] == "E" for r in runs)
-    assert runs[0].run_dir == tmp_path / "base-odd_even__E" / "c0.5" / "seed0"
+    assert runs[0].run_dir == tmp_path / "base-odd_even-h__E" / "c0.5" / "seed0"
     assert runs[0].cfg is not runs[1].cfg
 
 
 def test_default_seed_and_name(tmp_path):
     runs = sweep.expand(["configs/base.yaml", "configs/vehicle/weak.yaml"], results_root=tmp_path)
-    assert len(runs) == 1 and runs[0].seed == 0 and runs[0].name == "vehicle-weak-odd_even__B"
+    assert len(runs) == 1 and runs[0].seed == 0 and runs[0].name == "vehicle-weak-odd_even-h__B"
 
 
 def test_smoke_subset(tmp_path):
     runs = sweep.expand(["configs/base.yaml"], grid={"problem.c": [0.5, 1]}, seeds=[3, 4], smoke=True, results_root=tmp_path)
     assert len(runs) == 1 and runs[0].seed == 3
-    assert runs[0].run_dir == tmp_path / "smoke" / "base-odd_even__B" / "c0.5" / "seed3"
+    assert runs[0].run_dir == tmp_path / "smoke" / "base-odd_even-h__B" / "c0.5" / "seed3"
 
 
 def test_resume_guard(tmp_path):
@@ -77,10 +82,10 @@ def test_run_plan_counts():
 
 
 def test_finished_runs_keep_their_hash():
-    """Hashes of runs finished on 29 and 30 December 2026, with both maps. A changed default would start them all again."""
+    """Hashes of runs finished from 29 to 31 December 2026, under all three protocols. A changed default would start them all again."""
     from stage import stage_runs
 
-    runs = {(r.name, sweep.slug(r.grid_point), r.seed): config_hash(r.cfg) for stage in "123" for r in stage_runs(stage)}
+    runs = {(r.name, sweep.slug(r.grid_point), r.seed): config_hash(r.cfg) for stage in "1234" for r in stage_runs(stage)}
     assert runs["pilot-default__B", "default", 0] == "32a5e08d4b27d7c6"
     assert runs["vehicle-default__B", "c0.5", 2] == "0f7e28cf3539779d"
     assert runs["vehicle-weak__B", "default", 4] == "b3699298b15c4c25"
@@ -89,10 +94,12 @@ def test_finished_runs_keep_their_hash():
     assert runs["magnet-odd_even__B", "default", 0] == "fc4e73d8f1480c47"
     assert runs["magnet-odd_even__F3", "default", 4] == "99226858961dd669"
     assert runs["vehicle-odd_even__E", "c1", 3] == "8eb9545506127a04"
+    assert runs["magnet-odd_even-h__B", "default", 0] == "9acdad191a1b16bb"
+    assert runs["vehicle-odd_even-h__B", "c1", 3] == "cfe3dae86bfe184c"
 
 
-def test_main_plan_repeats_the_experiments_of_stages_1_and_2():
-    """Stage 3 differs from stages 1 and 2 in the map alone. Left out: the unit test, the Euler ablation, and arm S, which has no map."""
+def test_stage_3_changes_the_map_alone():
+    """It repeats stages 1 and 2 without the unit test, the Euler ablation, and arm S, which has no map."""
     from stage import stage_runs
 
     new, old = stage_runs("3"), stage_runs("1") + stage_runs("2")
@@ -103,16 +110,32 @@ def test_main_plan_repeats_the_experiments_of_stages_1_and_2():
     assert rest[0] == rest[1]
 
 
+def _without_step_input(runs):
+    """Hashes of the configs with the key net.step_input taken out."""
+    return sorted(config_hash({**r.cfg, "net": {k: v for k, v in r.cfg["net"].items() if k != "step_input"}}) for r in runs)
+
+
 def test_trial_of_plain_h_changes_the_step_input_alone():
     """Stage 4 repeats arm B of stage 3 on the vehicle (c = 1) and the magnet, with networks that see h in place of sqrt h and log h."""
     from stage import stage_runs
 
-    trial, main = stage_runs("4"), stage_runs("3")
+    trial, old = stage_runs("4"), stage_runs("3")
     assert len(trial) == 10 and all(r.cfg["net"]["step_input"] == "h" for r in trial)
     assert not {r.run_dir for r in trial} & {r.run_dir for stage in "123" for r in stage_runs(stage)}
-    twins = [r for r in main if r.cfg["arm"] == "B" and (r.cfg["problem"]["name"] == "magnet" or r.grid_point == {"problem.c": 1})]
-    without = [{**r.cfg, "net": {k: v for k, v in r.cfg["net"].items() if k != "step_input"}} for r in trial]
-    assert sorted(map(config_hash, without)) == sorted(config_hash(r.cfg) for r in twins)
+    twins = [r for r in old if r.cfg["arm"] == "B" and (r.cfg["problem"]["name"] == "magnet" or r.grid_point == {"problem.c": 1})]
+    assert _without_step_input(trial) == sorted(config_hash(r.cfg) for r in twins)
+
+
+def test_main_plan_changes_the_step_input_alone():
+    """Stage 5, the main protocol, repeats all 120 runs of stage 3 with networks that see h. The ten runs of the trial are part of it."""
+    from stage import stage_runs
+
+    main, old, trial = (stage_runs(stage) for stage in "534")
+    assert len(main) == 120 and all(r.cfg["net"]["step_input"] == "h" for r in main)
+    assert len({r.run_dir for r in main + old}) == 240
+    assert _without_step_input(main) == sorted(config_hash(r.cfg) for r in old)
+    same = lambda runs: {(r.run_dir, config_hash(r.cfg)) for r in runs}  # noqa: E731
+    assert same(trial) < same(main)  # so they count as finished
 
 
 def test_job_file():

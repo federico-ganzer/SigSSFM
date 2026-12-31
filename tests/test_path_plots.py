@@ -50,23 +50,24 @@ def test_redraw_keeps_the_inputs_and_varies_the_area():
     assert abs(float(var) - 1 / 5) < 0.015
 
 
-@pytest.mark.parametrize("args,folder", [([], "vehicle-odd_even__A0"), (["--runs", "vehicle-default"], "vehicle-default__A0")])
+@pytest.mark.parametrize("args,folder", [([], "vehicle-odd_even-h__A0"), (["--runs", "vehicle-odd_even"], "vehicle-odd_even__A0")])
 def test_missing_runs_are_named(tmp_path, args, folder):
-    """The figures show the main map unless told otherwise, and say which runs they need."""
+    """The figures show the main protocol unless told otherwise, and say which runs they need."""
     with pytest.raises(SystemExit, match=folder):
         main(["--results", str(tmp_path), *args])
 
 
-def test_a_run_is_loaded_with_its_own_network_settings(tmp_path):
-    """The networks are rebuilt from the config of the run, here one that shows them the step length h alone."""
-    small = ["net.width=8", "net.depth=1", "net.step_input=h", "noise.n_paths=512", "noise.small_steps=32"]
+@pytest.mark.parametrize("over,seen", [([], "h"), (["net.step_input=null"], "sqrt_log")], ids=["main protocol", "stages 1 to 3"])
+def test_a_run_is_loaded_with_its_own_network_settings(tmp_path, over, seen):
+    """The networks are rebuilt from the config of the run. Without the key step_input they see sqrt h and log h."""
+    small = ["net.width=8", "net.depth=1", "noise.n_paths=512", "noise.small_steps=32", *over]
     cfg = resolve([ROOT / "configs" / "base.yaml", ROOT / "configs" / "vehicle" / "default.yaml"], small)
     q = n_inputs(ARMS["B"], 2)
-    net = Correction.create(build_problem(cfg), np.zeros(q), np.ones(q), 8, 1, step_input="h", key=derive(0, "test", 6))
+    net = Correction.create(build_problem(cfg), np.zeros(q), np.ones(q), 8, 1, step_input=seen, key=derive(0, "test", 6))
     (tmp_path / "ckpt").mkdir()
     eqx.tree_serialise_leaves(tmp_path / "ckpt" / "teacher.eqx", split(net)[0])
     (tmp_path / "config.yaml").write_text(yaml.safe_dump(cfg))
     (tmp_path / "final.json").write_text(json.dumps({"K": {"4": {"error": 0.1}}}))
     m = load_map(tmp_path, {})
-    assert m.net.step_input == "h" and m.stored == {4: 0.1}
+    assert m.net.step_input == seen and m.stored == {4: 0.1}
     np.testing.assert_array_equal(m.net.f.layers[0].weight, net.f.layers[0].weight)

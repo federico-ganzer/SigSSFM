@@ -1,3 +1,4 @@
-# The plain map, Phi + h^(3/2) N, which was the map of the protocol for stages 1 and 2. Goes between base.yaml and the benchmark layer.
-# null takes the key out, so these configs, and the hashes of the finished runs, are those from before the key existed.
+# The protocol of stages 1 and 2: the plain map, Phi + h^(3/2) N, and networks that see sqrt h and log h. Goes between base.yaml and
+# the benchmark layer. null takes a key out, so these configs, and the hashes of the finished runs, are those from before the keys existed.
 map: {split: null}
+net: {step_input: null}

@@ -1,7 +1,8 @@
 # Run plan. Each entry is a run spec (layers, overrides, grid) with its arms and seeds.
 # scripts/stage.py runs a stage on this machine or submits it to Slurm. Arm S has no network and is not counted.
-# Stages 1 and 2 (47 + 80 training runs) use the plain map. Stage 3 (120) repeats their experiments with the map of base.yaml,
-# the main protocol since 30 December. It was chosen after the results of stage 2. Stage 4 (10) is a trial outside the protocol.
+# Stages 1 and 2 (47 + 80 training runs) use the plain map. Stage 3 (120) repeats their experiments with the odd/even map. Stage 4 (10)
+# tried networks that see h in place of sqrt h and log h. Stage 5 (120) repeats stage 3 with these networks. It is the main protocol
+# since 31 December and holds the ten runs of stage 4. Both changes were chosen after the results of the stages before them.
 stage1:
   unit_test:            # pilot problem with this code: 2 runs, not evidence
     layers: [configs/base.yaml, configs/plain_map.yaml, configs/pilot/default.yaml]
@@ -53,16 +54,47 @@ stage2:                 # only if H1 holds
     arms: [S]
     seeds: [0]
 
-stage3:                 # main protocol
+stage3:                 # odd/even map, networks that see sqrt h and log h
   magnet_b:             # 5 runs, on their own so that they can go first
-    layers: [configs/base.yaml, configs/magnet/default.yaml]
+    layers: [configs/base.yaml, configs/log_h.yaml, configs/magnet/default.yaml]
     arms: [B]
     seeds: [0, 1, 2, 3, 4]
   magnet_rest:          # 35 runs
-    layers: [configs/base.yaml, configs/magnet/default.yaml]
+    layers: [configs/base.yaml, configs/log_h.yaml, configs/magnet/default.yaml]
     arms: [A0, A0p, C, D, E, F2, F3]
     seeds: [0, 1, 2, 3, 4]
   vehicle:              # 40 runs
+    layers: [configs/base.yaml, configs/log_h.yaml, configs/vehicle/default.yaml]
+    grid: {problem.c: [1]}
+    arms: [A0, A0p, B, C, D, E, F2, F3]
+    seeds: [0, 1, 2, 3, 4]
+  h1_sweep:             # 30 runs: the other bracket sizes of H1
+    layers: [configs/base.yaml, configs/log_h.yaml, configs/vehicle/default.yaml]
+    grid: {problem.c: [0, 0.5]}
+    arms: [A0, A0p, B]
+    seeds: [0, 1, 2, 3, 4]
+  weak_noise:           # 10 runs
+    layers: [configs/base.yaml, configs/log_h.yaml, configs/vehicle/weak.yaml]
+    arms: [A0, B]
+    seeds: [0, 1, 2, 3, 4]
+
+stage4:                 # trial of 31 December: networks that see h. Compared with B of stage 3, now part of stage 5
+  plain_h_vehicle:      # 5 runs
+    layers: [configs/base.yaml, configs/vehicle/default.yaml]
+    grid: {problem.c: [1]}
+    arms: [B]
+    seeds: [0, 1, 2, 3, 4]
+  plain_h_magnet:       # 5 runs
+    layers: [configs/base.yaml, configs/magnet/default.yaml]
+    arms: [B]
+    seeds: [0, 1, 2, 3, 4]
+
+stage5:                 # main protocol
+  magnet:               # 40 runs, B from stage 4
+    layers: [configs/base.yaml, configs/magnet/default.yaml]
+    arms: [A0, A0p, B, C, D, E, F2, F3]
+    seeds: [0, 1, 2, 3, 4]
+  vehicle:              # 40 runs, B from stage 4
     layers: [configs/base.yaml, configs/vehicle/default.yaml]
     grid: {problem.c: [1]}
     arms: [A0, A0p, B, C, D, E, F2, F3]
@@ -76,18 +108,3 @@ stage3:                 # main protocol
     layers: [configs/base.yaml, configs/vehicle/weak.yaml]
     arms: [A0, B]
     seeds: [0, 1, 2, 3, 4]
-
-stage4:                 # trial: networks that see the step length h itself, in place of sqrt h and log h. Compare with B of stage 3
-  plain_h_vehicle:      # 5 runs
-    layers: [configs/base.yaml, configs/vehicle/default.yaml]
-    set: [net.step_input=h]
-    grid: {problem.c: [1]}
-    arms: [B]
-    seeds: [0, 1, 2, 3, 4]
-    name: vehicle-odd_even-h__B
-  plain_h_magnet:       # 5 runs
-    layers: [configs/base.yaml, configs/magnet/default.yaml]
-    set: [net.step_input=h]
-    arms: [B]
-    seeds: [0, 1, 2, 3, 4]
-    name: magnet-odd_even-h__B

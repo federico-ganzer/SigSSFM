@@ -48,12 +48,14 @@ def slug(gp: dict) -> str:
 
 
 def default_name(layers: list[str], cfg: dict) -> str:
-    """Last layer, map and arm. configs/vehicle/default.yaml + arm B -> 'vehicle-odd_even__B', or 'vehicle-default__B' with
-    the plain map; configs/vehicle/weak.yaml -> 'vehicle-weak-odd_even__B', or 'vehicle-weak__B'."""
+    """Last layer, protocol and arm. configs/vehicle/default.yaml + arm B -> 'vehicle-odd_even-h__B'. With configs/log_h.yaml:
+    'vehicle-odd_even__B', with configs/plain_map.yaml: 'vehicle-default__B'. configs/vehicle/weak.yaml -> 'vehicle-weak-odd_even-h__B'."""
     last = Path(layers[-1])
     stem = last.stem if last.parent.name == "configs" else f"{last.parent.name}-{last.stem}"
     if cfg["map"].get("split"):
         stem = f"{stem.removesuffix('-default')}-{cfg['map']['split']}"
+    if cfg["net"].get("step_input"):
+        stem = f"{stem}-{cfg['net']['step_input']}"
     return f"{stem}__{cfg['arm']}"
 
 
@@ -102,7 +104,7 @@ def spec_parser() -> argparse.ArgumentParser:
     ap.add_argument("--set", nargs="*", default=[], metavar="KEY=VALUE", help="dotted overrides, e.g. arm=B optim.steps=1000")
     ap.add_argument("--grid", nargs="*", default=[], metavar="KEY=V1,V2", help="sweep: product over keys")
     ap.add_argument("--seeds", nargs="*", type=int, default=None, help="default: seed in the config")
-    ap.add_argument("--name", default=None, help="results/<name>/; default from last layer, map and arm")
+    ap.add_argument("--name", default=None, help="results/<name>/; default from last layer, protocol and arm")
     ap.add_argument("--smoke", action="store_true", help="<= 200 steps, first seed and grid point")
     return ap
 

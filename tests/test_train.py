@@ -46,7 +46,7 @@ def test_fresh_start_replaces_the_log(tmp_path):
     assert [s for s, _ in _losses(tmp_path / "run")] == [20]
 
 
-@pytest.mark.parametrize("over", [(), ("map.split=null",)], ids=["main map", "plain map"])
+@pytest.mark.parametrize("over", [(), ("map.split=null", "net.step_input=null")], ids=["main protocol", "stages 1 and 2"])
 def test_smoke_cap_and_files(tmp_path, over):
     f = train(_cfg("optim.steps=100000", "test.fine_steps=256", *over), tmp_path / "run", smoke=True)
     assert f["steps_done"] == SMOKE_MAX_STEPS == 200 and f["smoke"]
@@ -63,8 +63,8 @@ def test_solver_arm(tmp_path):
 
 
 def test_training_reads_the_network_settings(tmp_path):
-    """net.step_input = h takes one input away from both networks. A misspelt setting stops the run, which would else train the default."""
-    sizes = [train(_cfg("optim.steps=20", *over), tmp_path / str(i))["n_params"] for i, over in enumerate([(), ("net.step_input=h",)])]
-    assert sizes[0] - sizes[1] == 2 * 8  # two networks of width 8
+    """The networks of the main protocol have one input fewer than those that see sqrt h and log h. A misspelt setting stops the run."""
+    main, old = (train(_cfg("optim.steps=20", *over), tmp_path / str(i))["n_params"] for i, over in enumerate([(), ("net.step_input=null",)]))
+    assert old - main == 2 * 8  # two networks of width 8
     with pytest.raises(TypeError, match="step_inputs"):
         train(_cfg("net.step_inputs=h"), tmp_path / "misspelt")

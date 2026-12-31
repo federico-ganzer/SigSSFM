@@ -1,0 +1,3 @@
+# The protocol of stage 3: networks that see sqrt h and log h in place of h. Goes between base.yaml and the benchmark layer.
+# null takes the key out, so these configs, and the hashes of the finished runs, are those from before the key existed.
+net: {step_input: null}

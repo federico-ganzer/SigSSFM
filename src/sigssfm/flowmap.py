@@ -5,7 +5,7 @@
     Phi(x, h, z) = x + h V0 + sqrt(h) sum_i V_i zeta_0^i + h/2 sum_ij (DV_j V_i) zeta_0^i zeta_0^j
                      + h/2 sum_{i<j} alpha^ij [V_i, V_j]
 
-Phi is the known second-order step, f and G are networks on (x, sqrt h, log h, z). N_odd is the part of their output that
+Phi is the known second-order step, f and G are networks on (x, h, z). N_odd is the part of their output that
 changes sign with the noise, N_even the part that does not. In the expansion of the true map in sqrt(h), the term of order
 h^(k/2) has the parity of k, so after the known step the odd part starts at h^(3/2) and the even part at h^2. Each map
 step calls the networks twice. For the magnet the increments add up to one rotation vector, so |m| = 1 holds exactly
@@ -18,8 +18,9 @@ error of order sqrt(h).
 small_step = "euler" replaces Phi in the plain map by the Euler-Maruyama step, whose error is of order h, and the factor
 h^(3/2) by h. This is SSFM's own small step, kept for the target ablation.
 
-step_input = "h" shows the networks the step length h itself, in units of time, in place of sqrt h and log h. For fixed z the
-exact N_odd and N_even are power series in h, so they settle as h goes to 0. h and sqrt h settle with them, log h does not.
+The networks see the step length h itself, in units of time. For fixed z the exact N_odd and N_even are power series in h, so they
+settle as h goes to 0. Without the key `step_input` in the config the networks see sqrt h and log h in place of h, as in the protocol
+until 31 December 2026 (stages 1 to 3). log h does not settle, and the learned correction drifts with it at short steps.
 """
 
 from __future__ import annotations
