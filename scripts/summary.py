@@ -13,12 +13,12 @@ The last table is for the second part of H1: the gain error(A0)^2 - error(B)^2 o
 seed, next to the same difference of the floors. On the vehicle it should grow with c. Equal learning
 errors in the two arms cancel in it, which they do not in the ratio.
 
-Runs of the main map (map.split = odd_even in the config) carry the bare name of the system. Runs of the plain map, which
-was the main one for stages 1 and 2, form systems of their own, named "..., plain map". One more table pairs every arm of
-the main map with the same arm and seed of the plain map. Arm S has no map and serves both.
+Runs of the main protocol (map.split = odd_even and net.step_input = h in the config) carry the bare name of the system. Runs of
+earlier protocols form systems of their own: "..., log h" for stage 3, whose networks see sqrt h and log h in place of h, and
+"..., plain map" for stages 1 and 2, which also have the plain map. Two more tables pair every arm with the same arm and seed under
+the protocol that differs in one setting: the main one with stage 3, and stage 3 with stages 1 and 2. Arm S has no map and serves all.
 
-Variants of an arm have a name of their own. B-euler: B with the Euler-Maruyama step in place of the second-order step.
-B-h: B whose networks see the step length h itself in place of sqrt h and log h (net.step_input = h in the config).
+A variant of an arm has a name of its own. B-euler: B with the Euler-Maruyama step in place of the second-order step.
 """
 
 from __future__ import annotations
@@ -39,10 +39,20 @@ from sigssfm.config import ROOT
 KS = (1, 2, 4, 8)
 # (arm, against, which question the pair answers)
 PAIRS = [("B", "A0", "H1"), ("B", "A0p", "H1"), ("B", "C", "H2a"), ("B", "D", "H2a"), ("E", "B", "H2b"),
-         ("F2", "A0", "basis"), ("F2", "B", "basis"), ("F3", "E", "basis"), ("B-euler", "B", "target"),
-         ("B-h", "B", "step input")]  # fmt: skip
-PLAIN = ", plain map"  # added to the name of the system
-ORDER = ["A0", "A0p", "B", "B-euler", "B-h", "C", "D", "E", "F2", "F3", "S"]
+         ("F2", "A0", "basis"), ("F2", "B", "basis"), ("F3", "E", "basis"), ("B-euler", "B", "target")]  # fmt: skip
+ORDER = ["A0", "A0p", "B", "B-euler", "C", "D", "E", "F2", "F3", "S"]
+LOG_H, PLAIN = ", log h", ", plain map"  # endings of the system name: stage 3, stages 1 and 2
+# The ending for every (map.split, net.step_input). The main protocol has none, a mix that belongs to no stage has one of its own.
+# A config without the key step_input means sqrt_log, as in flowmap.Correction.
+ENDINGS = {("odd_even", "h"): "", ("odd_even", "sqrt_log"): LOG_H, (None, "sqrt_log"): PLAIN, (None, "h"): PLAIN + ", h"}
+# Protocols that differ in one setting: (new, old, question, title of the table)
+CHANGES = [("", LOG_H, "step input", "Networks that see h against networks that see sqrt h and log h"),
+           (LOG_H, PLAIN, "map", "Odd/even map against the plain map")]  # fmt: skip
+
+
+def ending(problem: str) -> str:
+    """The part of a system name that stands for the protocol."""
+    return max((e for e in ENDINGS.values() if problem.endswith(e)), key=len)
 
 
 def collect(root: Path) -> list[dict]:
@@ -55,8 +65,8 @@ def collect(root: Path) -> list[dict]:
         if rec.get("smoke"):
             continue
         cfg = yaml.safe_load((f.parent / "config.yaml").read_text(encoding="utf-8"))
-        arm = rec["arm"] + ("-euler" if cfg["map"]["small_step"] == "euler" else "") + ("-h" if cfg["net"].get("step_input") == "h" else "")
-        problem = rec["problem"] + (PLAIN if rec["arm"] != "S" and not cfg["map"].get("split") else "")
+        arm = rec["arm"] + ("-euler" if cfg["map"]["small_step"] == "euler" else "")
+        problem = rec["problem"] + ("" if arm == "S" else ENDINGS[cfg["map"].get("split"), cfg["net"].get("step_input", "sqrt_log")])
         for K, v in rec["K"].items():
             rows.append({"problem": problem, "arm": arm, "K": int(K), "seed": rec["seed"], "status": rec["status"],
                          "error": v["error"], "error_pct": v["error_pct"], "floor_pct": v.get("floor_pct"),
@@ -71,8 +81,8 @@ def ordered(arms) -> list[str]:
 
 
 def systems(rows: list[dict]) -> list[str]:
-    """Names of the systems, those of the main map first."""
-    return sorted(dict.fromkeys(r["problem"] for r in rows), key=lambda p: p.endswith(PLAIN))
+    """Names of the systems, those of the main protocol first."""
+    return sorted(dict.fromkeys(r["problem"] for r in rows), key=lambda p: [*ENDINGS.values()].index(ending(p)))
 
 
 def paired_ratio(new, old) -> dict:
@@ -99,18 +109,19 @@ def compare(rows: list[dict]) -> list[dict]:
     return out
 
 
-def compare_maps(rows: list[dict]) -> list[dict]:
-    """The main map against the plain map: paired ratios for every arm with common seeds."""
+def compare_versions(rows: list[dict]) -> list[dict]:
+    """Every arm against itself under the protocol that differs in one setting: paired ratios over the common seeds."""
     err = {(r["problem"], r["arm"], r["K"], r["seed"]): r["error"] for r in rows if r["status"] == "done"}
     out = []
-    for problem in systems(rows):
-        plain = problem + PLAIN
-        for arm in ordered(r["arm"] for r in rows if r["problem"] == problem):
-            for K in KS:
-                seeds = sorted(s for (p, a, k, s) in err if (p, a, k) == (problem, arm, K) and (plain, arm, K, s) in err)
-                if seeds:
-                    out.append({"problem": problem, "question": "map", "arm": arm, "against": arm + PLAIN, "K": K,
-                                **paired_ratio(*([err[p, arm, K, s] for s in seeds] for p in (problem, plain)))})  # fmt: skip
+    for new, old, question, _ in CHANGES:
+        for problem in [p for p in systems(rows) if ending(p) == new]:
+            other = problem.removesuffix(new) + old
+            for arm in ordered(r["arm"] for r in rows if r["problem"] == problem):
+                for K in KS:
+                    seeds = sorted(s for (p, a, k, s) in err if (p, a, k) == (problem, arm, K) and (other, arm, K, s) in err)
+                    if seeds:
+                        out.append({"problem": problem, "question": question, "arm": arm, "against": arm + old, "K": K,
+                                    **paired_ratio(*([err[p, arm, K, s] for s in seeds] for p in (problem, other)))})  # fmt: skip
     return out
 
 
@@ -196,7 +207,7 @@ def print_tables(rows: list[dict], pairs: list[dict]) -> None:
         if pct:
             print("\nSolver with the inputs of B and no network (S): path error in % of the spread at each number of steps.\n")
             table([str(k) for k in sorted(pct)], [[f"{pct[k]:.3g}" for k in sorted(pct)]])
-        solver = {r["K"]: r["error"] for r in rows if r["arm"] == "S" and r["problem"] == problem.removesuffix(PLAIN) and r["status"] == "done"}
+        solver = {r["K"]: r["error"] for r in rows if r["arm"] == "S" and r["problem"] == problem.removesuffix(ending(problem)) and r["status"] == "done"}
         if solver and maps:
             body = [[arm, *(f"{steps_needed(solver, float(np.mean([r['error'] for r in by[arm, K]]))):.0f}" if by[arm, K] else "-" for K in KS)] for arm in maps]
             print("\nDrift evaluations that S needs to reach the mean error of each map (one per step).\n")
@@ -213,11 +224,13 @@ def print_tables(rows: list[dict], pairs: list[dict]) -> None:
             body.append([problem, *cells])
         print("\n### Gain of the area, A0^2 - B^2\n\nSquared % of the spread, paired by seed: mean (95% interval), seeds above 0, and [floors].\n")
         table(["System", *[f"K = {K}" for K in KS]], body)
-    maps = {(c["problem"], c["arm"], c["K"]): c for c in compare_maps(rows)}
-    if maps:
-        print("\n### Main map against the plain map\n\nRatio of path errors, same arm, paired by seed: geometric mean (95% interval), seeds below 1.\n")
-        body = [[p, a, *(ratio_text(maps.get((p, a, K))) for K in KS)] for p, a in dict.fromkeys((p, a) for p, a, _ in maps)]
-        table(["System", "Arm", *[f"K = {K}" for K in KS]], body)
+    versions = compare_versions(rows)
+    for _, _, question, title in CHANGES:
+        c = {(x["problem"], x["arm"], x["K"]): x for x in versions if x["question"] == question}
+        if c:
+            print(f"\n### {title}\n\nRatio of path errors, same arm, paired by seed: geometric mean (95% interval), seeds below 1.\n")
+            body = [[p, a, *(ratio_text(c.get((p, a, K))) for K in KS)] for p, a in dict.fromkeys((p, a) for p, a, _ in c)]
+            table(["System", "Arm", *[f"K = {K}" for K in KS]], body)
     bad = sorted({(r["run"], r["status"]) for r in rows if r["status"] != "done"})
     if bad:
         print("\nStopped or halted, left out of all tables: " + ", ".join(f"{a} ({b})" for a, b in bad))
@@ -236,7 +249,7 @@ def main(argv=None) -> int:
         return 0
     pairs = compare(rows)
     print_tables(rows, pairs)
-    for name, data in (("summary.csv", rows), ("comparisons.csv", pairs + compare_maps(rows))):
+    for name, data in (("summary.csv", rows), ("comparisons.csv", pairs + compare_versions(rows))):
         if data:
             with open(root / name, "w", newline="", encoding="utf-8") as fh:
                 w = csv.DictWriter(fh, fieldnames=list(data[0]))

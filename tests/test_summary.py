@@ -14,13 +14,18 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import summary  # noqa: E402
 
 
-def _run(root, arm, seed, err, smoke=False, status="done", split=None, step_input=None):
-    d = root / f"{split or 'x'}{step_input or ''}__{arm}" / "default" / f"seed{seed}"
+# Settings of _run. The default is the main protocol.
+LOG_H = {"step_input": None}  # stage 3
+PLAIN = {"step_input": None, "split": None}  # stages 1 and 2
+
+
+def _run(root, arm, seed, err, smoke=False, status="done", split="odd_even", step_input="h", small_step="second_order"):
+    d = root / f"{split}-{step_input}-{small_step}__{arm}" / "default" / f"seed{seed}"
     d.mkdir(parents=True)
     K = {str(k): {"error": e, "error_pct": 100 * e, "floor_pct": None, "learning": None} for k, e in err.items()}
     rec = {"problem": "p", "arm": arm, "seed": seed, "status": status, "spread": 1.0, "smoke": smoke, "K": K, "train_seconds": 60.0}
     (d / "final.json").write_text(json.dumps(rec))
-    cfg = {"map": {"small_step": "second_order", **({"split": split} if split else {})}, "net": {"step_input": step_input} if step_input else {}}
+    cfg = {"map": {"small_step": small_step, **({"split": split} if split else {})}, "net": {"step_input": step_input} if step_input else {}}
     (d / "config.yaml").write_text(yaml.safe_dump(cfg))
 
 
@@ -64,53 +69,64 @@ def test_steps_needed():
     assert summary.steps_needed(solver, 2.0) == 1.0
 
 
-def test_the_plain_map_is_a_system_of_its_own(tmp_path, capsys):
-    """Runs of the main map carry the bare name of the system. Each arm of them is paired with the same arm of the plain map."""
-    ks = (1, 2, 4, 8)
+def test_earlier_protocols_are_systems_of_their_own(tmp_path, capsys):
+    """Runs of the main protocol carry the bare name of the system. Each arm is paired with itself under the protocol that differs in one setting."""
     for s in range(5):
-        for arm, plain, split in (("A0", 0.20, 0.10), ("B", 0.10, 0.02)):
-            _run(tmp_path, arm, s, dict.fromkeys(ks, plain * (1 + 0.01 * s)))
-            _run(tmp_path, arm, s, dict.fromkeys(ks, split * (1 + 0.01 * s)), split="odd_even")
+        for arm, errors in (("A0", (0.10, 0.20, 0.40)), ("B", (0.02, 0.05, 0.20))):
+            for version, e in zip(({}, LOG_H, PLAIN), errors):
+                _run(tmp_path, arm, s, dict.fromkeys((1, 2, 4, 8), e * (1 + 0.01 * s)), **version)
     rows = summary.collect(tmp_path)
     ratio = {(c["problem"], c["arm"], c["against"]): c["ratio"] for c in summary.compare(rows) if c["K"] == 4}
-    assert ratio["p", "B", "A0"] == pytest.approx(0.2) and ratio["p, plain map", "B", "A0"] == pytest.approx(0.5)
-    m = {(c["problem"], c["arm"], c["against"]): c for c in summary.compare_maps(rows) if c["K"] == 4}
-    assert m["p", "A0", "A0, plain map"]["ratio"] == pytest.approx(0.5) and m["p", "B", "B, plain map"]["ratio"] == pytest.approx(0.2)
-    assert m["p", "B", "B, plain map"]["seeds"] == m["p", "B", "B, plain map"]["seeds_lower"] == 5
+    assert ratio == pytest.approx({("p", "B", "A0"): 0.2, ("p, log h", "B", "A0"): 0.25, ("p, plain map", "B", "A0"): 0.5})
+    v = {(c["question"], c["problem"], c["arm"], c["against"]): c for c in summary.compare_versions(rows) if c["K"] == 4}
+    assert {k: c["ratio"] for k, c in v.items()} == pytest.approx({
+        ("step input", "p", "A0", "A0, log h"): 0.5, ("step input", "p", "B", "B, log h"): 0.4,
+        ("map", "p, log h", "A0", "A0, plain map"): 0.5, ("map", "p, log h", "B", "B, plain map"): 0.25})  # fmt: skip
+    assert all(c["seeds"] == c["seeds_lower"] == 5 for c in v.values())
     summary.print_tables(rows, summary.compare(rows))
     out = capsys.readouterr().out
-    assert "Main map against the plain map" in out
-    assert out.index("### p\n") < out.index("### p, plain map\n")  # main results first
+    assert out.index("### p\n") < out.index("### p, log h\n") < out.index("### p, plain map\n")  # main results first
+    assert out.index("### Networks that see h against") < out.index("### Odd/even map against the plain map")
 
 
-def test_the_solver_belongs_to_both_maps(tmp_path, capsys):
-    """Arm S has no map: one table of its errors, and its steps to the error of each map for both maps."""
-    _run(tmp_path, "S", 0, {k: 1.0 / k for k in (1, 2, 4, 8, 16, 32, 64)})
-    _run(tmp_path, "B", 0, dict.fromkeys((1, 2, 4, 8), 0.10))
-    _run(tmp_path, "B", 0, dict.fromkeys((1, 2, 4, 8), 0.05), split="odd_even")
+def test_every_config_has_its_protocol_in_the_name(tmp_path):
+    """sqrt_log is what a config without the key step_input means. The plain map with networks that see h belongs to no stage, so it does
+    not count as a run of stages 1 and 2."""
+    e = dict.fromkeys((1, 2, 4, 8), 0.1)
+    _run(tmp_path, "B", 0, e, step_input="sqrt_log")
+    _run(tmp_path, "C", 0, e, split=None)
+    assert {(r["arm"], r["problem"]) for r in summary.collect(tmp_path)} == {("B", "p, log h"), ("C", "p, plain map, h")}
+
+
+def test_the_solver_belongs_to_every_protocol(tmp_path, capsys):
+    """Arm S has no map: one table of its errors, and its steps to the error of each map under every protocol."""
+    _run(tmp_path, "S", 0, {k: 1.0 / k for k in (1, 2, 4, 8, 16, 32, 64)}, **PLAIN)
+    for version, e in (({}, 0.05), (LOG_H, 0.10), (PLAIN, 0.20)):
+        _run(tmp_path, "B", 0, dict.fromkeys((1, 2, 4, 8), e), **version)
     rows = summary.collect(tmp_path)
     assert {r["problem"] for r in rows if r["arm"] == "S"} == {"p"}
     summary.print_tables(rows, summary.compare(rows))
-    main, plain = capsys.readouterr().out.split("### p, plain map\n")
-    assert "| B | 20 | 20 | 20 | 20 |" in main and "| B | 10 | 10 | 10 | 10 |" in plain
-    assert "Solver with the inputs of B" in main and "Solver with the inputs of B" not in plain
+    main, rest = capsys.readouterr().out.split("### p, log h\n")
+    log_h, plain = rest.split("### p, plain map\n")
+    assert "| B | 20 | 20 | 20 | 20 |" in main and "| B | 10 | 10 | 10 | 10 |" in log_h and "| B | 5 | 5 | 5 | 5 |" in plain
+    assert "Solver with the inputs of B" in main and "Solver with the inputs of B" not in rest
 
 
-def test_figure_titles_name_the_plain_map():
+@pytest.mark.parametrize("ending", ["", ", log h", ", plain map"])
+def test_figure_titles_name_the_protocol(ending):
     import plot
 
-    assert plot.title("magnet(T=4, delta=1, lam=0.1), plain map") == "Magnet, plain map"
-    assert plot.title("vehicle(T=1, c=1, sigma_v=0.5, sigma_w=1.0472), plain map") == "Vehicle, c = 1, plain map"
-    assert plot.title("magnet(T=4, delta=1, lam=0.1)") == "Magnet"
+    assert plot.title("magnet(T=4, delta=1, lam=0.1)" + ending) == "Magnet" + ending
+    assert plot.title("vehicle(T=1, c=1, sigma_v=0.5, sigma_w=1.0472)" + ending) == "Vehicle, c = 1" + ending
 
 
-@pytest.mark.parametrize("args,panels", [([], ["p", "p, plain map"]), (["--map", "main"], ["p"]), (["--map", "plain"], ["p, plain map"])])
-def test_a_figure_can_show_one_map_only(tmp_path, monkeypatch, args, panels):
-    """--map keeps the panels of the main map or those of the plain map. Without it both are drawn."""
+@pytest.mark.parametrize("args,panels", [([], ["p", "p, log h", "p, plain map"]), (["--map", "main"], ["p"]), (["--map", "log_h", "plain"], ["p, log h", "p, plain map"])])
+def test_a_figure_can_show_some_protocols_only(tmp_path, monkeypatch, args, panels):
+    """--map keeps the panels of the protocols named. Without it all are drawn."""
     import plot
 
-    for split in ("odd_even", None):
-        _run(tmp_path, "B", 0, {k: 0.1 / k for k in (1, 2, 4, 8)}, split=split)
+    for version in ({}, LOG_H, PLAIN):
+        _run(tmp_path, "B", 0, {k: 0.1 / k for k in (1, 2, 4, 8)}, **version)
     titles = []
     monkeypatch.setattr(plot.plot_style, "savefig", lambda fig, *a: titles.extend(ax.get_title(loc="left") for ax in fig.axes if ax.get_visible()) or [])
     assert plot.main(["--results", str(tmp_path), *args]) == 0
@@ -118,23 +134,11 @@ def test_a_figure_can_show_one_map_only(tmp_path, monkeypatch, args, panels):
     assert titles == panels
 
 
-def test_runs_that_see_plain_h_are_an_arm_of_their_own(tmp_path):
-    """They do not mix with the runs of the same arm and seed that see sqrt h and log h, and are paired with them."""
-    for s in range(5):
-        for step_input, e in ((None, 0.10), ("h", 0.05)):
-            _run(tmp_path, "B", s, dict.fromkeys((1, 2, 4, 8), e * (1 + 0.01 * s)), split="odd_even", step_input=step_input)
-    rows = summary.collect(tmp_path)
-    assert {r["arm"] for r in rows} == {"B", "B-h"} and {r["problem"] for r in rows} == {"p"}
-    (c,) = [c for c in summary.compare(rows) if c["K"] == 4]
-    assert (c["arm"], c["against"], c["seeds"]) == ("B-h", "B", 5) and c["ratio"] == pytest.approx(0.5)
-    assert summary.ordered(["C", "B-h", "B"]) == ["B", "B-h", "C"]
-
-
 def test_variants_of_an_arm_share_its_colour_and_not_its_marker(tmp_path, monkeypatch):
     import plot
 
-    for step_input in (None, "h"):
-        _run(tmp_path, "B", 0, {k: 0.1 / k for k in (1, 2, 4, 8)}, split="odd_even", step_input=step_input)
+    for small_step in ("second_order", "euler"):
+        _run(tmp_path, "B", 0, {k: 0.1 / k for k in (1, 2, 4, 8)}, **PLAIN, small_step=small_step)
     seen = []
     monkeypatch.setattr(plot.plot_style, "savefig", lambda fig, *a: seen.extend((ln.get_color(), ln.get_marker()) for ln in fig.axes[0].lines if ln.get_linestyle() == "-") or [])
     assert plot.main(["--results", str(tmp_path)]) == 0

@@ -3,8 +3,10 @@
     uv run python scripts/plot.py                         all finished runs
     uv run python scripts/plot.py --only magnet --arms A0 B C E
     uv run python scripts/plot.py --only vehicle --map main --arms A0 A0p B
+    uv run python scripts/plot.py --only magnet --map log_h plain
 
-Runs of the plain map, which was the main one for stages 1 and 2, have panels of their own. --map keeps one of the two.
+Each protocol has panels of its own: main, log_h (stage 3: networks that see sqrt h and log h) and plain (stages 1 and 2: the plain
+map as well). --map keeps some of them.
 Writes results/figures/path_error.pdf and .png (--name for another file name).
 """
 
@@ -18,13 +20,14 @@ from pathlib import Path
 import numpy as np
 from matplotlib.lines import Line2D
 from matplotlib.ticker import FuncFormatter, LogLocator, NullFormatter
-from summary import KS, PLAIN, collect, ordered
+from summary import KS, LOG_H, PLAIN, collect, ending, ordered
 
 from sigssfm import plot_style
 from sigssfm.config import ROOT
 
 SYSTEMS = ["pilot", "vehicle", "magnet"]  # order of the panels
-MARKERS = {"A0": "o", "A0p": "s", "B": "D", "B-euler": "d", "B-h": "h", "C": "^", "D": "v", "E": "P", "F2": "X", "F3": "*"}
+PROTOCOLS = {"main": "", "log_h": LOG_H, "plain": PLAIN}  # --map, and the ending of the system name
+MARKERS = {"A0": "o", "A0p": "s", "B": "D", "B-euler": "d", "C": "^", "D": "v", "E": "P", "F2": "X", "F3": "*"}
 
 
 def colour(arm: str) -> str:
@@ -34,8 +37,8 @@ def colour(arm: str) -> str:
 
 def title(problem: str) -> str:
     """'vehicle(T=1, c=1, sigma_v=0.5, ...)' -> 'Vehicle, c = 1'."""
-    if problem.endswith(PLAIN):
-        return title(problem.removesuffix(PLAIN)) + PLAIN
+    if e := ending(problem):
+        return title(problem.removesuffix(e)) + e
     name, _, rest = problem.partition("(")
     par = dict(re.findall(r"(\w+)=([^,)]+)", rest))
     if name == "vehicle":
@@ -74,12 +77,12 @@ def main(argv=None) -> int:
     ap.add_argument("--results", default=str(ROOT / "results"))
     ap.add_argument("--only", default=None, help="only systems whose name contains this")
     ap.add_argument("--arms", nargs="*", default=None)
-    ap.add_argument("--map", choices=("main", "plain"), default=None, help="only the panels of this map")
+    ap.add_argument("--map", nargs="+", choices=PROTOCOLS, default=None, help="only the panels of these protocols")
     ap.add_argument("--name", default="path_error")
     a = ap.parse_args(argv)
     rows = [r for r in collect(Path(a.results)) if r["status"] == "done" and r["arm"] != "S" and (a.arms is None or r["arm"] in a.arms)]
     rows = [r for r in rows if a.only is None or a.only in r["problem"]]
-    rows = [r for r in rows if a.map is None or r["problem"].endswith(PLAIN) == (a.map == "plain")]
+    rows = [r for r in rows if a.map is None or ending(r["problem"]) in [PROTOCOLS[m] for m in a.map]]
     problems = sorted({r["problem"] for r in rows}, key=rank)
     if not problems:
         print("no finished runs yet")
