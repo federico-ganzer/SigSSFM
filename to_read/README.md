@@ -8,6 +8,7 @@ problems are in [benchmarks/](benchmarks/README.md).
 | Paper | Why |
 |---|---|
 | [Brief](PathSignatureSSFMs.pdf) | Hypotheses, arms, benchmarks and protocol of this project. |
+| [Preprint template](preprint.tex) | Structure of the arXiv paper, with method text, figures and tables. Grey notes say what goes where, red brackets mark gaps. Build: `latexmk -pdf -cd to_read/preprint.tex`. |
 | [McCallum et al. 2026, Strong stochastic flow maps](2606.01086v2.pdf) | The base method. Joining rule: Prop. B.5. Few-step error limited by the noise approximation: App. E.1. Only additive noise is tested. Its third group of experiments is outside our scope. |
 | [Foster and Habermann 2023, Lévy area expansions](2102.10095v2_Foster-Habermann_Levy-area-expansions.pdf) | Thm 5.4: best estimate of the area from Legendre coefficients, and its error. The floor in the brief rests on it. |
 | [Chevyrev et al. 2026, Orthogonal polynomials on path-space](2602.18808v1.pdf) | Legendre coefficients are signature words after Gram-Schmidt. |

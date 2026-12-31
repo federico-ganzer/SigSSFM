@@ -1,0 +1,672 @@
+% Template of the preprint.
+%
+% Black text     definitions and method, adapted from the brief. New wording, to be checked: contributions, captions, Appendix B
+% Grey notes     what belongs in a section, and the numbers for it. \notesfalse (below) hides them all
+% Red brackets   gaps, visible until they are filled
+%
+% Build     latexmk -pdf -cd to_read/preprint.tex
+% Figures   ../figures/preprint/*.pgf, drawn by scripts/preprint_figures.py for a text width of 6.5 in (--width) and the fonts
+%           loaded below. For another font, change STYLE in that script as well.
+% Tables    rows computed from results/summary.csv on 31 December 2026. They do not update themselves; the figures do when redrawn.
+% arXiv     copy the .pgf files next to this file, set \figdir to {.}, replace \today by a fixed date, upload them together and choose
+%           pdflatex when asked for the processor. The references are in this file.
+%
+% Before posting
+%   - supervisor and lab agree that the work becomes public
+%   - literature search repeated: the last one was not exhaustive
+%   - proof of the proposition written out
+%   - two checks that have not been run: our SSFM baseline on the scalar toy problem of the SSFM paper, and maps that are given the
+%     noise of another path (their error must jump to that of unrelated paths)
+%   - time per map step measured on one machine
+%   - code public, with link and licence
+%   - no red brackets left, \notesfalse set, references that only the notes cite removed or cited
+\documentclass[10pt]{article}
+\usepackage[letterpaper,margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs,array,tabularx}
+\usepackage{enumitem}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage{xcolor}
+\usepackage{pgf}
+\usepackage[section]{placeins}             % figures and tables stay in their section
+\usepackage[hidelinks]{hyperref}
+
+\newcommand{\figdir}{../figures/preprint}
+
+\newif\ifnotes
+\notestrue                                % \notesfalse hides the grey notes
+\ifnotes
+  \newlist{notes}{itemize}{1}
+  \setlist[notes]{label=--,leftmargin=1.3em,topsep=5pt,itemsep=1pt,parsep=0pt,before={\sffamily\footnotesize\color{black!55}}}
+\else
+  \usepackage{comment}
+  \excludecomment{notes}
+\fi
+\newcommand{\fillin}[1]{\textcolor{red!75!black}{[#1]}}
+
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\Var}{\operatorname{Var}}
+\newtheorem{proposition}{Proposition}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\setlist[itemize]{topsep=4pt,itemsep=2pt}
+\emergencystretch=1em
+
+\title{Path-Signature Inputs for Strong Stochastic Flow Maps}
+\author{Federico Ganzer\\
+  \normalsize Department of Engineering, University of Cambridge\\
+  \normalsize \fillin{email, co-authors}}
+\date{Draft, \today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Strong stochastic flow maps learn the solution map of a stochastic differential equation along a given noise path, so that a few network calls replace many solver steps. The maps trained so far assume additive noise and describe the noise over a step by a few numbers that are linear in the noise path. When the noise depends on the state and its directions do not commute, the end point also depends on the L\'evy area, which no finite set of linear inputs determines. This leaves an error floor that training cannot remove. We derive this floor, and we use path-signature words with two or more noise letters as inputs, joined across steps by Chen's rule. \fillin{Main result: one or two numbers, with system, number of steps and baseline.} \fillin{Scope: one sentence on where these inputs do not help and what they cost.}
+\end{abstract}
+
+\begin{notes}
+\item Write the last two sentences at the very end. For arXiv: at most 1,920 characters, no citations, no macros of your own.
+\end{notes}
+
+\section{Introduction}
+
+\begin{notes}
+\item One paragraph each. \emph{Why a map should follow a given noise path:} noise shared by a map and a solver \cite{giles}, path-integral control \cite{mppi}, replay of a recorded disturbance.
+\item \emph{The gap:} the strong maps trained so far assume additive noise \cite{ssfm,issfm,itomaps}. The SSFM authors name state-dependent noise as future work. Two examples: wheel noise acts along the heading of a robot \cite{banana}, the thermal torque on a magnet depends on its direction \cite{llg}.
+\item \emph{The cause, with Figure~\ref{fig:same}:} inputs that are linear in the noise path miss the order in which two channels act. The parking example of the brief fits here (drive, turn, reverse, turn back).
+\item \emph{The idea and the main result,} with one number.
+\end{notes}
+
+\begin{figure}[t]
+\centering
+\input{\figdir/same_inputs.pgf}
+\caption{Noise paths with the same linear inputs lead to different end points. The 1,000 paths share their first three Legendre coefficients in both channels. The system is the vehicle of Section~\ref{sec:systems} with $c=1$, and the step covers $[0,T]$. Left: true end points. Middle and right: one trained map each, without and with the L\'evy area as an input. Grey points repeat the true end points, and the root mean square distance to them is given in the panel. Colour: the area $\alpha=2A/h$ minus its best estimate $\hat\alpha$ from the coefficients. Only the area varies among the inputs of the right-hand map, so its end points lie on a curve.}
+\label{fig:same}
+\end{figure}
+
+\noindent This paper contributes:
+\begin{itemize}
+\item a lower bound on the error of any map whose noise inputs are the first $N$ Legendre coefficients of every channel, and a rule that reads off the equation which signature words a map needs for a given order of convergence (Section~\ref{sec:floor});
+\item a strong flow map with signature words as inputs, joined by Chen's rule and trained by self-distillation, without simulated end points as labels (Section~\ref{sec:method});
+\item experiments on two systems with state-dependent noise. Eight input sets share the map, the networks, the noise and the training, and each is compared with the smallest error that its inputs allow (Section~\ref{sec:experiments}).
+\end{itemize}
+
+\section{Background}
+
+\subsection{Strong stochastic flow maps}
+We consider stochastic differential equations (SDEs) on $\R^m$ with $d$ noise channels, in Stratonovich form,
+\begin{equation}
+dX_t=V_0(X_t)\,dt+\sum_{i=1}^{d}V_i(X_t)\circ dW^i_t ,
+\label{eq:sde}
+\end{equation}
+with drift $V_0$ and noise fields $V_1,\dots,V_d$. An It\^o SDE takes this form after a known change of drift, and time can be a component of the state. The noise is additive when the noise fields depend on time at most. Over a step from $s$ to $t$, with $h=t-s$, the strong solution map takes the state and the noise path to the end point, $\Psi_{s,t}(X_s,W)=X_t$. It has the semigroup property
+\begin{equation}
+\Psi_{s,t}(x,W)=\Psi_{u,t}\big(\Psi_{s,u}(x,W),W\big),\qquad s<u<t .
+\label{eq:semigroup}
+\end{equation}
+For additive noise, a strong stochastic flow map (SSFM) \cite{ssfm} learns this map in the form
+\begin{equation}
+\Psi_\theta(x,I)=x+h\,f_\theta(x,I)+g_\theta(I)\,\Delta W,\qquad
+I^{(n)}=\int_s^t\tilde P_n\Big(\frac{r-s}{h}\Big)\,dW_r,\quad n=0,\dots,N-1,
+\label{eq:ssfm}
+\end{equation}
+where $\tilde P_n$ is the $n$-th shifted Legendre polynomial and $I^{(0)}=\Delta W:=W_t-W_s$. Both networks also take $s$ and $t$. The $I^{(n)}$ are independent with law $\mathcal N(0,\frac{h}{2n+1}I_d)$. Training matches short steps to the SDE. On longer steps it enforces (\ref{eq:semigroup}) against two half steps of the network itself, so it needs no simulated end points.
+
+\subsection{Path signatures}
+Let $\hat W_r=(r,W_r)$, and let $w=i_1\cdots i_k$ be a word with letters in $\{0,1,\dots,d\}$, where $0$ stands for time and $i$ for $W^i$. Its signature coordinate over $[s,t]$ is the iterated integral \cite{primer,sigml}
+\begin{equation}
+S(w)=\int_{s<r_1<\cdots<r_k<t}\circ\,d\hat W^{i_1}_{r_1}\cdots\circ d\hat W^{i_k}_{r_k}.
+\label{eq:sig}
+\end{equation}
+Gram--Schmidt on the words $i,\,0i,\,00i,\dots$ gives multiples of the Legendre coefficients $I^{(0)},I^{(1)},I^{(2)},\dots$ of channel $i$ \cite{chevyrev,foster}. The inputs of SSFM are thus the words with one noise letter and up to $N-1$ time letters. The first word that they do not determine is $ij$ with $i\neq j$. Its symmetric part is $\frac12\Delta W^i\Delta W^j$. Its antisymmetric part is new, the L\'evy area
+\begin{equation}
+A^{ij}=\tfrac12\big(S(ij)-S(ji)\big)=\tfrac12\int_s^t(W^i_r-W^i_s)\,dW^j_r-(W^j_r-W^j_s)\,dW^i_r .
+\label{eq:area}
+\end{equation}
+
+\section{What linear noise inputs miss}
+\label{sec:floor}
+
+\subsection{One step of the equation}
+Expanding (\ref{eq:sde}) over one step gives \cite{kloeden}
+\begin{equation}
+X_t=x+hV_0+\sum_iV_i\,\Delta W^i+\tfrac12\sum_{i,j}(DV_j\,V_i)\,\Delta W^i\Delta W^j+\sum_{i<j}A^{ij}\,[V_i,V_j]+O(h^{3/2}),
+\label{eq:taylor}
+\end{equation}
+with all fields at $x=X_s$ and $[V_i,V_j]:=DV_j\,V_i-DV_i\,V_j$. Every term but the area is a function of $x$, $h$ and $\Delta W$. The area enters at order $h$, the same order as the drift. Its coefficient is the Lie bracket of the two noise fields, which measures how far they fail to commute. The bracket vanishes for additive noise, for a single channel, and for diagonal noise, where each channel drives one component with a strength that depends on that component alone. The inputs of SSFM then suffice at this order.
+
+\subsection{The error floor}
+\begin{proposition}
+\label{prop:floor}
+Let the fields in (\ref{eq:sde}) be smooth with bounded derivatives, and let $\Psi$ be any square-integrable function of $x$, $h$ and the first $N$ Legendre coefficients of every channel. Then
+\begin{equation}
+\E\,|X_t-\Psi|^2\;\ge\;\frac{h^2}{4(2N-1)}\sum_{i<j}\big|[V_i,V_j](x)\big|^2+O(h^{5/2}),
+\label{eq:floor}
+\end{equation}
+and the conditional mean $\Psi=\E[X_t\,|\,x,I]$ attains the bound to this order.
+\end{proposition}
+Appendix~\ref{app:proof} gives the proof. In root mean square the floor falls only like $(2N-1)^{-1/2}$: a fourth coefficient lowers the floor of $N=3$ by 15\%, and halving it takes $N=11$. Other linear inputs share it. With $N$ linear functionals per channel, the squared area error is at best $h^2/(\pi^2N)$ for large $N$ \cite{fosterhab,dickinson}. Nonlinear features of finitely many linear ones add no information and obey the same floor.
+
+\subsection{Which words an equation needs}
+Words matter in order of weight, where a noise letter counts one and time counts two. If the inputs fix every word up to weight $p$, the error of one step is of order $h^{(p+1)/2}$, and the path error over a fixed horizon is of order $h^{p/2}$. For $p=1$ this is the known limit of schemes that use increments only \cite{clark}. Table~\ref{tab:ladder} lists the resulting ladder of inputs.
+
+\begin{table}[t]
+\centering\small
+\caption{Order of the error for the inputs considered here. An area is needed for every pair of noise fields that do not commute.}
+\label{tab:ladder}
+\begin{tabular}{@{}llll@{}}
+\toprule
+Inputs & Numbers, $d=2$ / $d=3$ & Error of one step & Path error over $T$\\
+\midrule
+3 coefficients, noise fields commute & 6 / 9 & $h^2$ & $h^{3/2}$\\
+3 coefficients, noise fields do not commute & 6 / 9 & $h$ & $h^{1/2}$\\
+\quad with the areas & 7 / 12 & $h^{3/2}$ & $h$\\
+\quad with the areas and all level-3 words & 13 / 29 & $h^2$ & $h^{3/2}$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{notes}
+\item Give an argument or a reference for the orders in the table, not only for the proposition.
+\item A check to mention: between two and eight steps the simulated floors have slopes of 1.5, 0.5, 1.0 to 1.3 and 1.5 to 1.9 in $h$, in the order of the rows.
+\end{notes}
+
+\section{Flow maps with signature inputs}
+\label{sec:method}
+
+\subsection{Inputs of a step}
+Let $z$ collect the noise inputs of a step, scaled to order one. The coefficients enter as $\zeta_n=\sqrt{(2n+1)/h}\,I^{(n)}$, which are standard normal, and the areas as $\alpha^{ij}=2A^{ij}/h$. With the areas, $z=(\zeta_0,\dots,\zeta_{N-1},\alpha)$. One level deeper, $z$ also holds the level-3 coordinates of the log-signature that these numbers leave free.
+
+The map can also take raw signature words alone. The words $i$, $0i$ and $00i$ are fixed linear combinations of $\zeta^i_0$, $\zeta^i_1$ and $\zeta^i_2$, and $S(ij)=\frac12\Delta W^i\Delta W^j+A^{ij}$. The signature to level 2 therefore holds $\zeta_0$, $\zeta_1$ and the areas, which are 5 free numbers for $d=2$ and 9 for $d=3$. The signature to level 3 holds the same information as three coefficients with the areas and the free level-3 coordinates. A change of basis cannot move the floor, which depends only on the information in $z$. It can change how well a network learns.
+
+\subsection{The map}
+\label{sec:map}
+We write the known second-order step $\Phi$ into the map and learn the rest, split into a part that changes sign with the noise and a part that does not,
+\begin{align}
+\Psi_\theta(x,h,z)&=\Phi(x,h,z)+h^{3/2}\,N^{\rm odd}_\theta(x,h,z)+h^2\,N^{\rm even}_\theta(x,h,z),
+\label{eq:map}\\
+N^{\rm odd}_\theta,\,N^{\rm even}_\theta&=\tfrac12\big[N_\theta(x,h,z)\mp N_\theta(x,h,\bar z)\big],\qquad N_\theta=f_\theta+G_\theta\,\zeta_0,
+\label{eq:split}\\
+\Phi(x,h,z)&=x+hV_0+\sqrt h\sum_iV_i\,\zeta_0^i+\tfrac h2\sum_{i,j}(DV_j\,V_i)\,\zeta_0^i\zeta_0^j+\tfrac h2\sum_{i<j}\alpha^{ij}\,[V_i,V_j].
+\label{eq:phi}
+\end{align}
+Here $\bar z$ holds the inputs of the reversed noise path $-W$. $\Phi$ differentiates the noise fields, which are known in closed form, and never the drift, which may be a network. For a unit vector or a rotation, the same terms are applied as one rotation, so the constraint holds exactly.
+
+The two powers of $h$ follow from the expansion of $X_t$. A word of weight $p$ comes with $h^{p/2}$, and $p$ is odd exactly when the number of noise letters is odd. $\Phi$ covers the weights 1 and 2, so the remainder starts at $h^{3/2}$ with odd terms and at $h^2$ with even ones. The inputs $\bar z$ follow from $z$: a word with an odd number of noise letters changes sign, the other words, and with them the areas, do not. The price of the split is a second network call per step.
+
+\subsection{Drawing and joining the inputs}
+\label{sec:joining}
+The $\zeta_n$ are independent standard normals. The best estimate of the area from them, and its error, are \cite[Thm~5.4]{fosterhab}
+\begin{equation}
+\hat A^{ij}_N=\frac h2\sum_{n=1}^{N-1}\frac{\zeta^i_{n-1}\zeta^j_n-\zeta^i_n\zeta^j_{n-1}}{\sqrt{4n^2-1}},\qquad
+\E\,\big|A^{ij}-\hat A^{ij}_N\big|^2=\frac{h^2}{4(2N-1)} .
+\label{eq:ahat}
+\end{equation}
+For $N=3$ and two channels, one extra random number $\xi\sim\mathcal N(0,1)$ gives an area with the exact conditional mean and variance,
+\begin{equation}
+\alpha=\frac{\zeta^1_0\zeta^2_1-\zeta^1_1\zeta^2_0}{\sqrt3}+\frac{\zeta^1_1\zeta^2_2-\zeta^1_2\zeta^2_1}{\sqrt{15}}+\Big(\frac{|\zeta_2|^2}{35}+\frac17\Big)^{1/2}\xi .
+\label{eq:draw}
+\end{equation}
+Only the shape of the remainder is approximate, and further Legendre terms make it as fine as needed. In our experiments all inputs are computed from finely sampled noise paths.
+
+Self-distillation needs the inputs of a step from those of its two halves $L$ and $R$. The Legendre coefficients join linearly \cite[Prop.~B.5]{ssfm}, and Chen's rule \cite{chen} gives
+\begin{equation}
+A^{ij}=A^{ij}_L+A^{ij}_R+\tfrac12\big(\Delta W^i_L\,\Delta W^j_R-\Delta W^j_L\,\Delta W^i_R\big).
+\label{eq:chen}
+\end{equation}
+The signature truncated at any level is closed under this rule, so joining needs no information outside $z$.
+
+\subsection{Training}
+Training keeps the two parts of SSFM \cite{ssfm}, which go back to self-distillation for ODEs \cite{boffi}. Steps $\delta\le\delta_0$ are matched to the known step, and longer steps are distilled from two half steps of an averaged copy $\bar\theta$,
+\begin{equation}
+\begin{aligned}
+R(\theta)=\;&\eta\,\E\Big[\tfrac1\delta\big|\Psi_\theta(x,\delta,z)-\Phi(x,\delta,z)\big|^2\Big]\\
+&+(1-\eta)\,\E\Big[\tfrac1h\Big|\Psi_\theta(x,h,z_L\star z_R)-\Psi_{\bar\theta}\big(\Psi_{\bar\theta}(x,\tfrac h2,z_L),\tfrac h2,z_R\big)\Big|^2\Big],
+\end{aligned}
+\label{eq:loss}
+\end{equation}
+where $\star$ is the joining rule and no gradient flows through $\bar\theta$. Start states $x$ come from a pool of solver states. SSFM matches an Euler step instead, which for state-dependent noise has strong order $\frac12$ only.
+
+\subsection{Cost}
+The areas add $d(d-1)/2$ numbers to the inputs, and level 3 adds a number that grows like $d^3$. Only pairs of noise fields that do not commute need an area. One step of the map takes two network calls, on $z$ and on $\bar z$, and one evaluation of the drift. \fillin{Time per map step for each input set, measured on one machine.}
+
+\section{Experiments}
+\label{sec:experiments}
+
+\subsection{Systems}
+\label{sec:systems}
+\emph{Vehicle.} A wheeled robot at unit speed steers back to the axis $y=0$,
+\begin{equation}
+\begin{aligned}
+dx&=\cos\vartheta\,dt+\sigma_v\cos(c\vartheta)\circ dW^1,\qquad
+dy=\sin\vartheta\,dt+\sigma_v\sin(c\vartheta)\circ dW^1,\\
+d\vartheta&=-(\vartheta+y)\,dt+\sigma_\omega\,dW^2,
+\end{aligned}
+\label{eq:vehicle}
+\end{equation}
+with $\sigma_v=0.5$, $\sigma_\omega=\pi/3$ and $T=1$. At $c=1$ the first noise acts along the heading, as wheel noise does \cite{banana}. At $c=0$ it acts along a fixed axis, and the noise is additive. The bracket has length $c\,\sigma_v\sigma_\omega$, while the size of the noise does not depend on $c$. The vehicle starts at the origin, and its path error is that of the position $(x,y)$. A variant with weak noise has $c=1$, $\sigma_v=0.1$ and $\sigma_\omega=0.35$.
+
+\emph{Magnet.} A unit vector $m$ moves under thermal noise \cite{llg},
+\begin{equation}
+dm=-m\times(H\,dt+\nu\circ dW)-\lambda\,m\times(m\times H)\,dt,\qquad H=(0,0,m_z),
+\label{eq:magnet}
+\end{equation}
+with $\lambda=0.1$, $\nu^2=\lambda/\Delta$, $T=4$ and an energy barrier of $\Delta=1$ in units of $kT$. It has three noise channels and three areas, and starts in equilibrium.
+
+\subsection{Input sets}
+All maps have the form (\ref{eq:map}), with the same hidden layers, training noise, start states and number of updates. They differ in $z$ alone (Table~\ref{tab:inputs}). A map without the area puts its own best estimate into $\Phi$: (\ref{eq:ahat}) for Legendre coefficients, the area of the polygon through the 16 increments for increments.
+
+\begin{table}[tbp]
+\centering\small
+\caption{Input sets, with the names used in the figures. The first four are linear in the noise path, the others hold signature words with two or more noise letters.}
+\label{tab:inputs}
+\begin{tabularx}{\textwidth}{@{}lXl@{}}
+\toprule
+Name & Noise inputs of a step & Numbers, $d=2$ / $d=3$\\
+\midrule
+3 coefficients & $\zeta_0,\zeta_1,\zeta_2$ per channel, the inputs of SSFM & 6 / 9\\
+4 coefficients & $\zeta_0,\dots,\zeta_3$ per channel & 8 / 12\\
+16 coefficients & $\zeta_0,\dots,\zeta_{15}$ per channel & 32 / 48\\
+16 increments & increments of the path over 16 equal pieces of the step & 32 / 48\\
+\addlinespace
+3 coefficients + area & $\zeta_0,\zeta_1,\zeta_2$ per channel and the areas $\alpha$ & 7 / 12\\
+3 coefficients + area + level 3 & the same and the free level-3 coordinates & 13 / 29\\
+raw words, level 2 & signature words up to length 2, no Legendre coefficients & 10 / 18 (5 / 9 free)\\
+raw words, level 3 & signature words up to length 3, no Legendre coefficients & 36 / 81 (13 / 29 free)\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Measures and protocol}
+\label{sec:protocol}
+A map runs for $K$ steps of length $h=T/K$, with inputs computed from the true noise path. We report the path error
+\begin{equation}
+\varepsilon_K=\big(\E\,|X_T-X_T^\theta|^2\big)^{1/2}
+\label{eq:error}
+\end{equation}
+as a percentage of the spread, the standard deviation of the end point given the start. The reference is a solver with 4,096 small steps on the same noise, on 200,000 paths that were not used in training.
+
+The \emph{floor} of an input set is the smallest path error that any map with these inputs can reach. The conditional mean of $X_T$ given all inputs attains it. We compute it by nested simulation, without a network (Appendix~\ref{app:floors}). With the \emph{learning error} defined as the distance of a trained map to this mean, $\varepsilon_K^2=\text{floor}^2+\text{learning error}^2$ holds exactly. The two parts separate what the inputs cannot give from what the training misses.
+
+Every map is trained with five seeds, which set the initialisation and the training data. Within a seed, all input sets read their inputs from the same noise paths. We call one input set better than another if the 95\% interval of the paired difference in log error excludes zero and at least four of the five seeds agree in sign. The comparisons, this criterion and the floors were fixed before the first run. Two parts of the method were changed after the first results, in the same way for all input sets. Appendix~\ref{app:changes} describes the changes and gives the results of all versions. Appendix~\ref{app:training} lists the settings.
+
+\subsection{Does the area remove the floor?}
+Figure~\ref{fig:sweep} shows the vehicle with three input sets: three coefficients, four coefficients, and three coefficients with the area. The parameter $c$ sets the size of the bracket and leaves the size of the noise as it is.
+
+\begin{figure}[tbp]
+\centering
+\input{\figdir/bracket_sweep.pgf}
+\caption{Path error against the number of map steps on the vehicle, for three sizes of the bracket. Solid lines: trained maps, mean over five seeds. Dashed lines: floors. Where no dashed line shows, it lies under the solid one. The largest standard deviation over the seeds is 0.03\% of the spread.}
+\label{fig:sweep}
+\end{figure}
+
+\begin{notes}
+\item Error (floor) at four steps for these three sets. $c=0$: 0.59 (0.37), 0.49 (0.21), 0.59 (0.35). $c=\frac12$: 4.34 (4.31), 3.67 (3.62), 0.84 (0.60). $c=1$: 8.79 (8.76), 7.45 (7.37), 2.14 (1.84). Weak noise: 2.14 (2.13) with three coefficients, 0.35 (0.22) with the area.
+\item The test that was fixed before the runs has two parts. Is the error with the area at $c=1$ below the \emph{floor} of four coefficients, at two and at four steps? 3.87 against 10.5, and 2.14 against 7.37. Does the gain in squared error over three coefficients grow with $c$? 0.001, 18.1 and 72.6 squared \% at four steps.
+\item Say what the control $c=0$ shows, where the noise is additive.
+\end{notes}
+
+\noindent\fillin{Reading of Figure~\ref{fig:sweep}.}
+
+\subsection{Signature words or a finer linear description?}
+\label{sec:finer}
+Figure~\ref{fig:inputs} shows the finer and the deeper input sets on both systems, and Table~\ref{tab:planned} gives the comparisons that were fixed in advance.
+
+\begin{figure}[tbp]
+\centering
+\input{\figdir/input_sets.pgf}
+\caption{Path error against the number of map steps for all input sets but four coefficients, on the vehicle with $c=1$ and on the magnet. Solid lines: trained maps, mean over five seeds. Dashed lines: floors. Three coefficients appear in every panel as the reference. Table~\ref{tab:all} gives the standard deviations over the seeds. In the right-hand column, the wide band repeats the curve with area and level 3 from the middle column. It has the same floor as the raw words to level 3.}
+\label{fig:inputs}
+\end{figure}
+
+\begin{table}[tbp]
+\centering\footnotesize
+\caption{Ratio of the path errors of two input sets (first / second), paired by seed: geometric mean over five seeds with its 95\% interval. \emph{Seeds}: number of seeds in which the first set has the lower error. \emph{Floors}: ratio of the two floors. `+ area' and `+ area + level 3' stand for the sets that add these to three coefficients. The pairs and the numbers of steps $K$ were fixed before the first run.}
+\label{tab:planned}
+\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{@{}lclcclcc@{}}
+\toprule
+ & & \multicolumn{3}{c}{Vehicle, $c=1$} & \multicolumn{3}{c@{}}{Magnet}\\
+\cmidrule(lr){3-5}\cmidrule(l){6-8}
+Input sets & $K$ & Ratio & Seeds & Floors & Ratio & Seeds & Floors\\
+\midrule
++ area / 16 coefficients & 4 & 0.581 (0.575, 0.587) & 5 & 0.52 & 0.775 (0.752, 0.798) & 5 & 0.62\\
+ & 8 & 0.471 (0.464, 0.478) & 5 & 0.36 & 0.727 (0.697, 0.758) & 5 & 0.36\\
+\addlinespace
++ area / 16 increments & 4 & 0.427 (0.424, 0.431) & 5 & 0.38 & 0.672 (0.645, 0.700) & 5 & 0.43\\
+ & 8 & 0.343 (0.339, 0.348) & 5 & 0.26 & 0.618 (0.588, 0.649) & 5 & 0.26\\
+\addlinespace
++ area + level 3 / + area & 2 & 0.297 (0.293, 0.302) & 5 & 0.17 & 0.743 (0.731, 0.755) & 5 & 0.30\\
+ & 4 & 0.412 (0.406, 0.419) & 5 & 0.11 & 0.850 (0.815, 0.887) & 5 & 0.22\\
+\addlinespace
+raw words, level 3 / + area + level 3 & 2 & 1.023 (1.001, 1.046) & 0 & 1.00 & 0.978 (0.965, 0.991) & 5 & 1.00\\
+ & 4 & 0.999 (0.972, 1.026) & 2 & 1.00 & 0.966 (0.947, 0.985) & 5 & 1.00\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{notes}
+\item First and second block of the table: words against 16 numbers per channel. Third block: depth.
+\item On the magnet, part of the lead over 16 coefficients is lower learning error, not a lower floor. At equal learning error the ratios would be 0.86 and 0.77 in place of 0.78 and 0.73.
+\item On the magnet, level 3 gains far less than the floors allow. Section~\ref{sec:limits} shows why.
+\end{notes}
+
+\noindent\fillin{Reading of Table~\ref{tab:planned}, blocks 1 to 3.}
+
+\subsection{Are the Legendre coefficients needed?}
+The right-hand column of Figure~\ref{fig:inputs} replaces the Legendre coefficients by raw signature words.
+
+\begin{notes}
+\item Level 2 uses no more numbers than three coefficients (5 free against 6 for $d=2$, 9 against 9 for $d=3$). Its error at two and four steps against the \emph{floor} of three coefficients: vehicle 5.43 and 2.81 against 12.5 and 8.76, magnet 14.4 and 6.90 against 16.0 and 11.0.
+\item Level 3 holds the same information as three coefficients, area and level 3, so the last block of Table~\ref{tab:planned} shows learning error alone. The order of these two sets changed with the version of the map (Table~\ref{tab:versions}). Say so.
+\end{notes}
+
+\noindent\fillin{Reading of the right-hand column.}
+
+\subsection{What limits the maps?}
+\label{sec:limits}
+Figure~\ref{fig:parts} splits the squared path error at four steps into the floor and two parts of the learning error. One part is the same for all seeds and stays when many maps are averaged. The other differs from seed to seed.
+
+\begin{figure}[tbp]
+\centering
+\input{\figdir/error_parts.pgf}
+\caption{Parts of the squared path error at four steps. The numbers on the right are the path errors in \% of the spread. The part that differs between seeds is the variance of the end point over the five seeds, on 10,000 test paths. The common part is the rest of the learning error. For three and four coefficients on the vehicle, the learning error is too small to tell from the uncertainty of the floor.}
+\label{fig:parts}
+\end{figure}
+
+\begin{notes}
+\item Learning error at four steps: 4.8 to 6.2\% of the spread on the magnet for all eight sets, 0.86 to 1.10\% on the vehicle for the six sets other than three and four coefficients.
+\item Share of its square that is common to all seeds: 59 to 70\% on the magnet, 54 to 82\% on the vehicle (same six sets). More seeds do not lower this part.
+\item Not tried: larger networks, a smaller share of matching steps.
+\end{notes}
+
+\noindent\fillin{Reading of Figure~\ref{fig:parts}.}
+
+\subsection{Why the map has this form}
+Figure~\ref{fig:form} follows three versions of the map down to short steps, with the same inputs. The first adds one network term, $\Phi+h^{3/2}N_\theta$. The second splits it as in (\ref{eq:map}). In both, the networks take $\sqrt h$ and $\log h$. The third is the map of Section~\ref{sec:map}, whose networks take $h$.
+
+\begin{figure}[tbp]
+\centering
+\input{\figdir/map_form.pgf}
+\caption{Path error with three coefficients and the area for three versions of the map, and for the known step $\Phi$ alone, down to steps of length $T/256$. Mean over five seeds, on the first 1,000 test paths.}
+\label{fig:form}
+\end{figure}
+
+\begin{notes}
+\item Error at 64 steps on the vehicle / magnet: one term 0.94 / 8.89, split with $\sqrt h$ and $\log h$ 0.47 / 1.19, split with $h$ 0.17 / 0.53, known step alone 1.39 / 2.51.
+\item Two arguments: the parity of the words (Section~\ref{sec:map}), and that for fixed $z$ the exact $N^{\rm odd}$ and $N^{\rm even}$ expand in whole powers of $h$, while $\log h$ grows without bound as $h\to0$.
+\item Self-distillation carries an error at short steps to all longer ones, and the training loss does not show it.
+\end{notes}
+
+\noindent\fillin{Reading of Figure~\ref{fig:form}.}
+
+\subsection{Against a solver}
+\label{sec:solver}
+Figure~\ref{fig:solver} compares the maps with the known step $\Phi$ used as a solver, with the area as input and no network.
+
+\begin{figure}[tbp]
+\centering
+\input{\figdir/solver.pgf}
+\caption{Path error against the number of steps, for trained maps (mean over five seeds) and for the known step $\Phi$ used as a solver with the area (first 20,000 test paths). The arrow marks the number of solver steps that reach the error of the map with the area at four steps, by interpolation. One map step takes two network calls and one drift evaluation, one solver step takes one drift evaluation.}
+\label{fig:solver}
+\end{figure}
+
+\begin{notes}
+\item Solver steps that match the map with the area at 4 and 8 steps: 43 and 76 (vehicle), 26 and 43 (magnet). With level 3: 103 and 142, 31 and 48.
+\item At four steps the map pays when one drift evaluation costs more than about a fifth (vehicle) or a third (magnet) of a network call. The drifts used here are cheap, and no costly drift has been tested. Claim no speed-up.
+\end{notes}
+
+\noindent\fillin{Reading of Figure~\ref{fig:solver}.}
+
+\section{Related work}
+
+\begin{notes}
+\item \emph{Strong maps} \cite{ssfm,issfm,itomaps}: additive noise, linear inputs. \emph{Weak maps} \cite{diamond,nsf}: the law of the end point only. Neural stochastic flows \cite{nsf} do allow state-dependent noise.
+\item \emph{Learned large steps:} the seven-league scheme \cite{sevenleague} for scalar SDEs, where no area exists. Learned flows on manifolds \cite{rouhvarzi}: state-dependent noise, steps that take the increments only, no experiments.
+\item \emph{Nonlinear features of the noise:} randomised signatures \cite{randsig}, regularity structures \cite{nors}, Wiener chaos \cite{sdeno,sdeonet}. Fitted to simulated solutions, and no flow maps that compose over steps of any length.
+\item \emph{Signatures as inputs:} Sig-DEG \cite{sigdeg} distils diffusion samplers, with one noise letter per word. Raw against log-signatures on time series: \cite{gensig}.
+\item \emph{The area in solvers:} log-ODE methods \cite{castell,nrde}, learned samplers of the area \cite{levygan}, approximations of deeper words \cite{fostersig}. Theory: rough paths \cite{lyons}.
+\item End every paragraph with the difference to this paper. Search again before posting.
+\end{notes}
+
+\noindent\fillin{Four or five short paragraphs.}
+
+\section{Limitations}
+
+\begin{notes}
+\item Averages do not need the area. A closed-form variance term or antithetic sampling \cite{antithetic} makes up for it. The claim is about single paths.
+\item Two systems with three state components, drifts in closed form, small networks. The noise fields must be known, because $\Phi$ differentiates them.
+\item The number of areas grows like $d^2$, so many channels that all mix are out of reach. Level 3 needs a finely sampled path or an approximation \cite{fostersig}.
+\item Relative to the spread, the floor is proportional to the strength of the noise. For weak noise the learning error may hide it.
+\item On the magnet the learning error dominates for the richer input sets (Figure~\ref{fig:parts}).
+\end{notes}
+
+\noindent\fillin{One or two paragraphs.}
+
+\section{Conclusion}
+
+\begin{notes}
+\item One paragraph: the question, the answer, what comes next (a costly drift, Feynman--Kac estimates, coupled systems). No new numbers.
+\end{notes}
+
+\noindent\fillin{One paragraph.}
+
+\section*{Acknowledgements}
+\fillin{Supervisors, funding, computing time. The cluster asks for a standard sentence.}
+
+\section*{Code and data}
+Code, configurations and result tables: \fillin{link, commit, licence}. In the code the input sets are called A0 (3 coefficients), A0p (4 coefficients), B (3 coefficients + area), C (16 coefficients), D (16 increments), E (3 coefficients + area + level 3), F2 and F3 (raw words to level 2 and 3) and S (solver).
+
+\begin{thebibliography}{99}
+\bibitem{giles} M.~B. Giles. Multilevel Monte Carlo path simulation. \emph{Operations Research}, 56(3):607--617, 2008.
+\bibitem{mppi} G.~Williams, P.~Drews, B.~Goldfain, J.~M. Rehg, and E.~A. Theodorou. Information-theoretic model predictive control: Theory and applications to autonomous driving. \emph{IEEE Transactions on Robotics}, 34(6):1603--1622, 2018.
+\bibitem{ssfm} S.~McCallum, Z.~W. Blasingame, T.~Herschell, N.~Rindtorff, A.~Tong, and J.~Foster. Strong stochastic flow maps. In \emph{Advances in Neural Information Processing Systems}, 2026. arXiv:2606.01086.
+\bibitem{issfm} Z.~W. Blasingame, A.~Franca, R.~Mi\~n\'an, C.~Koke, N.~Rindtorff, and A.~Tong. Improved training of strong stochastic flow maps. arXiv:2610.29605, 2026.
+\bibitem{itomaps} Z.~Pan, P.~Potaptchik, W.~Yao, M.~S. Albergo, and J.~Pidstrigach. It\^o maps for any-step SDEs. In \emph{Advances in Neural Information Processing Systems}, 2026. arXiv:2606.11156.
+\bibitem{banana} A.~W. Long, K.~C. Wolfe, M.~J. Mashner, and G.~S. Chirikjian. The banana distribution is Gaussian: A localization study with exponential coordinates. In \emph{Robotics: Science and Systems VIII}, 2012.
+\bibitem{llg} J.~L. Garc\'ia-Palacios and F.~J. L\'azaro. Langevin-dynamics study of the dynamical properties of small magnetic particles. \emph{Physical Review B}, 58(22):14937--14958, 1998.
+\bibitem{primer} I.~Chevyrev and A.~Kormilitzin. A primer on the signature method in machine learning. arXiv:1603.03788, 2016.
+\bibitem{sigml} T.~Lyons and A.~D. McLeod. Signature methods in machine learning. arXiv:2206.14674, 2024.
+\bibitem{chevyrev} I.~Chevyrev, E.~Ferrucci, D.~Lee, T.~Lyons, H.~Oberhauser, and N.~Tapia. Orthogonal polynomials on path-space. arXiv:2602.18808, 2026.
+\bibitem{foster} J.~Foster, T.~Lyons, and H.~Oberhauser. An optimal polynomial approximation of Brownian motion. \emph{SIAM Journal on Numerical Analysis}, 58(3):1393--1421, 2020.
+\bibitem{kloeden} P.~E. Kloeden and E.~Platen. \emph{Numerical Solution of Stochastic Differential Equations}. Springer, 1992.
+\bibitem{fosterhab} J.~Foster and K.~Habermann. Brownian bridge expansions for L\'evy area approximations and particular values of the Riemann zeta function. \emph{Combinatorics, Probability and Computing}, 32(3):370--397, 2023.
+\bibitem{dickinson} A.~S. Dickinson. Optimal approximation of the second iterated integral of Brownian motion. \emph{Stochastic Analysis and Applications}, 25(5):1109--1128, 2007.
+\bibitem{clark} J.~M.~C. Clark and R.~J. Cameron. The maximum rate of convergence of discrete approximations for stochastic differential equations. In \emph{Stochastic Differential Systems}, Lecture Notes in Control and Information Sciences 25, pages 162--171. Springer, 1980.
+\bibitem{chen} K.-T. Chen. Integration of paths, geometric invariants and a generalized Baker--Hausdorff formula. \emph{Annals of Mathematics}, 65(1):163--178, 1957.
+\bibitem{boffi} N.~M. Boffi, M.~S. Albergo, and E.~Vanden-Eijnden. How to build a consistency model: Learning flow maps via self-distillation. In \emph{Advances in Neural Information Processing Systems}, 2025. arXiv:2505.18825.
+\bibitem{diamond} P.~Holderrieth, D.~Chen, L.~Eyring, I.~Shah, G.~Anantharaman, Y.~He, Z.~Akata, T.~Jaakkola, N.~M. Boffi, and M.~Simchowitz. Diamond maps: Efficient reward alignment via stochastic flow maps. arXiv:2602.05993, 2026.
+\bibitem{nsf} N.~Kiyohara, E.~Johns, and Y.~Li. Neural stochastic flows: Solver-free modelling and inference for SDE solutions. In \emph{Advances in Neural Information Processing Systems}, 2025. arXiv:2510.25769.
+\bibitem{sevenleague} S.~Liu, L.~A. Grzelak, and C.~W. Oosterlee. The seven-league scheme: Deep learning for large time step Monte Carlo simulations of stochastic differential equations. \emph{Risks}, 10(3):47, 2022.
+\bibitem{rouhvarzi} H.~Rouhvarzi. Learning random diffeomorphisms and stochastic flow of diffeomorphisms on compact manifolds. arXiv:2612.39319, 2026.
+\bibitem{randsig} E.~M. Compagnoni, A.~Scampicchio, L.~Biggio, A.~Orvieto, T.~Hofmann, and J.~Teichmann. On the effectiveness of randomized signatures as reservoir for learning rough dynamics. In \emph{International Joint Conference on Neural Networks}, 2023. arXiv:2201.00384.
+\bibitem{nors} P.~Hu, Q.~Meng, B.~Chen, S.~Gong, Y.~Wang, W.~Chen, R.~Zhu, Z.-M. Ma, and T.-Y. Liu. Neural operator with regularity structure for modeling dynamics driven by SPDEs. arXiv:2204.06255, 2022.
+\bibitem{sdeno} D.~Shi, L.~Lin, A.~Han, L.~Thompson, J.~M. Hern\'andez-Lobato, Z.~Wang, and J.~Gao. Expanding the chaos: Neural operator for stochastic (partial) differential equations. arXiv:2601.01021, 2026.
+\bibitem{sdeonet} M.~Eigel and C.~Miranda. Functional SDE approximation inspired by a deep operator network architecture. arXiv:2402.03028, 2024.
+\bibitem{sigdeg} W.~Ge, L.~Jiang, L.~Yang, L.~Roveri, M.~Yi, P.-Y. Chen, N.~Cariou-Kotlarek, F.~Buet-Golfouse, G.~Mittal, and H.~Ni. Sig-DEG for distillation: Making diffusion models faster and lighter. arXiv:2508.16939, 2025.
+\bibitem{gensig} J.~Morrill, A.~Fermanian, P.~Kidger, and T.~Lyons. A generalised signature method for multivariate time series feature extraction. arXiv:2006.00873, 2020.
+\bibitem{castell} F.~Castell and J.~Gaines. The ordinary differential equation approach to asymptotically efficient schemes for solution of stochastic differential equations. \emph{Annales de l'I.H.P. Probabilit\'es et statistiques}, 32(2):231--250, 1996.
+\bibitem{nrde} J.~Morrill, C.~Salvi, P.~Kidger, J.~Foster, and T.~Lyons. Neural rough differential equations for long time series. In \emph{International Conference on Machine Learning}, 2021.
+\bibitem{levygan} A.~Jelin\v{c}i\v{c}, J.~Tao, W.~F. Turner, T.~Cass, J.~Foster, and H.~Ni. Generative modeling of L\'evy area for high order SDE simulation. \emph{SIAM Journal on Mathematics of Data Science}, 7(4):1541--1567, 2025.
+\bibitem{fostersig} J.~Foster. Approximating the signature of Brownian motion for high order SDE simulation. In \emph{Stochastic Analysis and Applications 2025: In Honour of Terry Lyons}. Springer, 2026. arXiv:2409.10118.
+\bibitem{lyons} T.~J. Lyons. Differential equations driven by rough signals. \emph{Revista Matem\'atica Iberoamericana}, 14(2):215--310, 1998.
+\bibitem{antithetic} M.~B. Giles and L.~Szpruch. Antithetic multilevel Monte Carlo estimation for multi-dimensional SDEs without L\'evy area simulation. \emph{The Annals of Applied Probability}, 24(4):1585--1620, 2014.
+\end{thebibliography}
+
+\clearpage
+\appendix
+
+\section{Proof of Proposition~\ref{prop:floor}}
+\label{app:proof}
+\begin{proof}[Proof sketch]
+The conditional mean minimises the squared error, so the left side of (\ref{eq:floor}) is at least $\E\Var(X_t\,|\,x,I)$. At order $h$, only the area in (\ref{eq:taylor}) is not a function of the inputs. Its best estimate from $N$ coefficients per channel, and the error of this estimate, are given by (\ref{eq:ahat}). The errors of different pairs are uncorrelated, which gives (\ref{eq:floor}).
+\end{proof}
+\fillin{Full proof: the remainder of the expansion, its product with the area term, and the conditions on the fields.}
+
+\section{Floors by nested simulation}
+\label{app:floors}
+We fix the inputs of all $K$ steps of a path, draw the rest of the noise again many times, solve the SDE for every draw, and measure how much the end point still varies. The root mean square of this spread is the error of the best map, $\E[X_T\,|\,\text{inputs}]$. Coefficients and increments are fixed exactly, by Gaussian conditioning of the noise path. The other words cannot be fixed this way. For input sets with words, the coefficients are fixed and a regression on the areas, and on the free level-3 coordinates, of all steps removes their effect. A regression can only leave too much, so these floors are upper bounds. The standard errors of all floors are 0.3 to 5.8\% of their value.
+
+\section{Training details}
+\label{app:training}
+Table~\ref{tab:settings} lists the settings. They are the same for all input sets. Except for the input $h$ of the networks, they come from a pilot problem, where they were tuned on the map with three coefficients only.
+
+\begin{table}[h]
+\centering\small
+\caption{Settings of all runs.}
+\label{tab:settings}
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+Networks & $f_\theta$ and $G_\theta$ are MLPs on $(x,h,z)$ with three hidden layers of 64 units (SiLU). $z$ is standardised to zero mean and unit variance.\\
+Optimiser & Adam, 20,000 updates of 2,048 samples, learning rate $3\times10^{-3}$ with cosine decay to $3\times10^{-5}$, gradient norm clipped at 10\\
+Averaged copy & decay $0.995$. The averaged copy is the map that we evaluate.\\
+Loss & $\eta=0.75$, which is also the share of matched samples in a batch, and $\delta_0=10^{-3}$\\
+Step lengths & matched steps uniform on $[\delta_0/2,\delta_0]$. Distilled steps on $[\delta_0,T]$, half of them log-uniform and half uniform\\
+Training noise & $2^{20}$ noise paths per seed, each of 256 small steps, scaled to the length of the step\\
+Start states & 17 equally spaced times on each of 131,072 solver paths per seed\\
+Test paths & 200,000 paths of 4,096 small steps, solved with the Heun scheme, the same for all maps\\
+Precision & double for noise paths, states and the known step, single for the networks and their inputs\\
+Cost & 2 to 9 minutes per run on one CPU core\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Changes after the first results}
+\label{app:changes}
+Two parts of the method were changed after results were known. Both changes are the same for all input sets, and nothing else was changed.
+
+\emph{The split.} The first version of the map had one network term, $\Phi+h^{3/2}N_\theta$, without the split in (\ref{eq:map}). On the magnet, the even part of that term caused most of the error at short steps, and training passed this error on to long steps. The split was added after the results of the first version were known on both systems.
+
+\emph{The step length.} Up to then the networks took $\sqrt h$ and $\log h$ in place of $h$. For fixed $z$, the expansions of the exact $N^{\rm odd}$ and $N^{\rm even}$ run in whole powers of $h$, so $h$ itself is enough. $\log h$ grows without bound as $h\to0$, and at short steps the learned correction drifted with it. We changed to $h$ after the results of the second version were known, and after a trial with one input set (three coefficients and the area) on both systems.
+
+Table~\ref{tab:versions} gives the path error of all three versions at four steps.
+
+\begin{table}[tbp]
+\centering\footnotesize
+\caption{Path error at four steps in \% of the spread for the three versions of the map: mean over five seeds (standard deviation). The third version is the one of the main text.}
+\label{tab:versions}
+\begin{tabular}{@{}lllll@{}}
+\toprule
+ & One network term, & Odd/even split, & Odd/even split, & \\
+Input set & $\sqrt h$ and $\log h$ & $\sqrt h$ and $\log h$ & $h$ & Floor\\
+\midrule
+\multicolumn{5}{@{}l}{\emph{Vehicle, $c=0$}}\\
+\quad 3 coefficients & 0.72\,(0.14) & 0.69\,(0.057) & 0.59\,(0.030) & 0.37\\
+\quad 4 coefficients & 0.47\,(0.046) & 0.58\,(0.11) & 0.49\,(0.027) & 0.21\\
+\quad 3 coefficients + area & 0.70\,(0.091) & 0.66\,(0.047) & 0.59\,(0.018) & 0.35\\
+\addlinespace
+\multicolumn{5}{@{}l}{\emph{Vehicle, $c=1/2$}}\\
+\quad 3 coefficients & 4.39\,(0.057) & 4.36\,(0.014) & 4.34\,(0.003) & 4.31\\
+\quad 4 coefficients & 3.70\,(0.041) & 3.71\,(0.083) & 3.67\,(0.006) & 3.62\\
+\quad 3 coefficients + area & 1.04\,(0.063) & 0.95\,(0.079) & 0.84\,(0.014) & 0.60\\
+\addlinespace
+\multicolumn{5}{@{}l}{\emph{Vehicle, $c=1$}}\\
+\quad 3 coefficients & 8.85\,(0.056) & 8.80\,(0.027) & 8.79\,(0.004) & 8.76\\
+\quad 4 coefficients & 7.51\,(0.021) & 7.45\,(0.020) & 7.45\,(0.005) & 7.37\\
+\quad 16 coefficients & 3.90\,(0.087) & 3.73\,(0.041) & 3.68\,(0.012) & 3.54\\
+\quad 16 increments & 5.23\,(0.12) & 5.06\,(0.066) & 5.00\,(0.010) & 4.89\\
+\quad 3 coefficients + area & 2.32\,(0.14) & 2.18\,(0.057) & 2.14\,(0.016) & 1.84\\
+\quad 3 coefficients + area + level 3 & 1.08\,(0.045) & 0.88\,(0.093) & 0.88\,(0.007) & 0.20\\
+\quad raw words, level 2 & 3.01\,(0.17) & 2.84\,(0.066) & 2.81\,(0.026) & 2.64\\
+\quad raw words, level 3 & 1.18\,(0.082) & 1.15\,(0.14) & 0.88\,(0.015) & 0.20\\
+\addlinespace
+\multicolumn{5}{@{}l}{\emph{Vehicle, $c=1$, weak noise}}\\
+\quad 3 coefficients & 2.21\,(0.021) & 2.16\,(0.045) & 2.14\,(0.003) & 2.13\\
+\quad 3 coefficients + area & 0.53\,(0.10) & 0.43\,(0.045) & 0.35\,(0.009) & 0.22\\
+\addlinespace
+\multicolumn{5}{@{}l}{\emph{Magnet}}\\
+\quad 3 coefficients & 15.3\,(1.68) & 12.5\,(0.12) & 12.2\,(0.024) & 11.0\\
+\quad 4 coefficients & 14.5\,(2.32) & 11.2\,(0.086) & 10.7\,(0.081) & 9.27\\
+\quad 16 coefficients & 13.2\,(2.07) & 7.98\,(0.057) & 7.55\,(0.18) & 4.37\\
+\quad 16 increments & 13.6\,(2.77) & 9.29\,(0.19) & 8.70\,(0.089) & 6.29\\
+\quad 3 coefficients + area & 11.3\,(2.91) & 6.73\,(0.35) & 5.85\,(0.18) & 2.73\\
+\quad 3 coefficients + area + level 3 & 8.33\,(1.18) & 5.89\,(0.30) & 4.97\,(0.034) & 0.60\\
+\quad raw words, level 2 & 12.4\,(3.70) & 7.18\,(0.097) & 6.90\,(0.088) & 4.48\\
+\quad raw words, level 3 & 12.0\,(2.95) & 5.65\,(0.21) & 4.80\,(0.073) & 0.60\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{All path errors}
+\label{app:errors}
+Table~\ref{tab:all} lists the path errors of all trained maps, and Table~\ref{tab:solver} those of the solver of Section~\ref{sec:solver}.
+
+\begin{table}[tbp]
+\centering\footnotesize
+\caption{Path error after $K$ steps in \% of the spread: mean over five seeds (standard deviation), and the floor of the inputs. Four means at two steps lie below their floor, by at most 0.5\% of it. This is within the standard errors of the floors.}
+\label{tab:all}
+\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{@{}lllllllll@{}}
+\toprule
+ & \multicolumn{4}{c}{Trained map} & \multicolumn{4}{c@{}}{Floor}\\
+\cmidrule(lr){2-5}\cmidrule(l){6-9}
+Input set & $K=1$ & 2 & 4 & 8 & $K=1$ & 2 & 4 & 8\\
+\midrule
+\multicolumn{9}{@{}l}{\emph{Vehicle, $c=0$}}\\
+\quad 3 coefficients & 2.97\,(0.003) & 1.11\,(0.010) & 0.59\,(0.030) & 0.40\,(0.031) & 2.93 & 1.05 & 0.37 & 0.13\\
+\quad 4 coefficients & 1.75\,(0.007) & 0.71\,(0.019) & 0.49\,(0.027) & 0.37\,(0.031) & 1.69 & 0.61 & 0.21 & 0.075\\
+\quad 3 coefficients + area & 2.92\,(0.005) & 1.09\,(0.004) & 0.59\,(0.018) & 0.40\,(0.021) & 2.71 & 1.00 & 0.35 & 0.12\\
+\addlinespace
+\multicolumn{9}{@{}l}{\emph{Vehicle, $c=1/2$}}\\
+\quad 3 coefficients & 9.18\,(0.001) & 6.18\,(0.001) & 4.34\,(0.003) & 3.06\,(0.003) & 9.02 & 6.19 & 4.31 & 3.04\\
+\quad 4 coefficients & 7.53\,(0.003) & 5.19\,(0.003) & 3.67\,(0.006) & 2.59\,(0.005) & 7.50 & 5.16 & 3.62 & 2.56\\
+\quad 3 coefficients + area & 3.63\,(0.004) & 1.54\,(0.007) & 0.84\,(0.014) & 0.53\,(0.014) & 3.35 & 1.41 & 0.60 & 0.26\\
+\addlinespace
+\multicolumn{9}{@{}l}{\emph{Vehicle, $c=1$}}\\
+\quad 3 coefficients & 17.9\,(0.005) & 12.4\,(0.001) & 8.79\,(0.004) & 6.20\,(0.004) & 17.5 & 12.5 & 8.76 & 6.18\\
+\quad 4 coefficients & 15.0\,(0.006) & 10.5\,(0.003) & 7.45\,(0.005) & 5.25\,(0.004) & 15.0 & 10.5 & 7.37 & 5.22\\
+\quad 16 coefficients & 7.58\,(0.022) & 5.22\,(0.011) & 3.68\,(0.012) & 2.55\,(0.009) & 7.15 & 5.01 & 3.54 & 2.51\\
+\quad 16 increments & 10.1\,(0.007) & 7.08\,(0.011) & 5.00\,(0.010) & 3.50\,(0.009) & 9.76 & 6.92 & 4.89 & 3.46\\
+\quad 3 coefficients + area & 7.40\,(0.005) & 3.87\,(0.009) & 2.14\,(0.016) & 1.20\,(0.015) & 6.66 & 3.66 & 1.84 & 0.91\\
+\quad 3 coefficients + area + level 3 & 2.42\,(0.018) & 1.15\,(0.014) & 0.88\,(0.007) & 0.64\,(0.008) & 1.48 & 0.61 & 0.20 & 0.071\\
+\quad raw words, level 2 & 11.3\,(0.007) & 5.43\,(0.012) & 2.81\,(0.026) & 1.50\,(0.029) & 10.8 & 5.46 & 2.64 & 1.27\\
+\quad raw words, level 3 & 2.56\,(0.027) & 1.18\,(0.018) & 0.88\,(0.015) & 0.63\,(0.012) & 1.48 & 0.61 & 0.20 & 0.071\\
+\addlinespace
+\multicolumn{9}{@{}l}{\emph{Vehicle, $c=1$, weak noise}}\\
+\quad 3 coefficients & 4.50\,(0.001) & 3.04\,(0.002) & 2.14\,(0.003) & 1.50\,(0.002) & 4.41 & 3.04 & 2.13 & 1.49\\
+\quad 3 coefficients + area & 1.55\,(0.004) & 0.62\,(0.005) & 0.35\,(0.009) & 0.21\,(0.007) & 1.43 & 0.56 & 0.22 & 0.095\\
+\addlinespace
+\multicolumn{9}{@{}l}{\emph{Magnet}}\\
+\quad 3 coefficients & 28.8\,(0.060) & 17.2\,(0.045) & 12.2\,(0.024) & 8.39\,(0.013) & 25.7 & 16.0 & 11.0 & 7.79\\
+\quad 4 coefficients & 24.9\,(0.042) & 14.9\,(0.061) & 10.7\,(0.081) & 7.36\,(0.059) & 19.8 & 13.3 & 9.27 & 6.54\\
+\quad 16 coefficients & 21.4\,(0.12) & 10.8\,(0.13) & 7.55\,(0.18) & 4.86\,(0.12) & 8.74 & 6.22 & 4.37 & 3.14\\
+\quad 16 increments & 22.9\,(0.081) & 12.5\,(0.086) & 8.70\,(0.089) & 5.72\,(0.073) & 13.6 & 9.27 & 6.29 & 4.41\\
+\quad 3 coefficients + area & 22.6\,(0.13) & 9.38\,(0.12) & 5.85\,(0.18) & 3.54\,(0.15) & 17.9 & 6.57 & 2.73 & 1.13\\
+\quad 3 coefficients + area + level 3 & 18.1\,(0.12) & 6.97\,(0.045) & 4.97\,(0.034) & 3.17\,(0.032) & 8.20 & 1.95 & 0.60 & 0.16\\
+\quad raw words, level 2 & 33.2\,(0.062) & 14.4\,(0.058) & 6.90\,(0.088) & 3.59\,(0.069) & 30.7 & 12.4 & 4.48 & 1.82\\
+\quad raw words, level 3 & 17.5\,(0.16) & 6.82\,(0.086) & 4.80\,(0.073) & 3.08\,(0.065) & 8.20 & 1.95 & 0.60 & 0.16\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[tbp]
+\centering\footnotesize
+\caption{Path error in \% of the spread of the known step $\Phi$ with the area, used as a solver with $K$ steps, on the first 20,000 test paths.}
+\label{tab:solver}
+\begin{tabular}{@{}llllllllll@{}}
+\toprule
+System & $K=1$ & 2 & 4 & 8 & 16 & 32 & 64 & 128 & 256\\
+\midrule
+Vehicle, $c=1$ & 71.6 & 42.7 & 22.5 & 11.3 & 5.69 & 2.85 & 1.43 & 0.71 & 0.36\\
+Magnet & 98.3 & 63.0 & 35.0 & 18.5 & 9.46 & 4.77 & 2.41 & 1.20 & 0.60\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Example tracks}
+\label{app:tracks}
+Figure~\ref{fig:tracks} shows single paths of the vehicle.
+
+\begin{figure}[h]
+\centering
+\input{\figdir/tracks.pgf}
+\caption{The first four test paths of the vehicle with $c=1$, and one trained map each without and with the area, at two map steps. Top: the whole track, with the positions of the maps after each step. Bottom: the square around the true end point, with a line from the end point of each map to the true one.}
+\label{fig:tracks}
+\end{figure}
+
+\end{document}
