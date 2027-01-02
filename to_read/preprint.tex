@@ -56,7 +56,7 @@
 \setlist[itemize]{topsep=4pt,itemsep=2pt}
 \emergencystretch=1em
 
-\title{Path-Signature Inputs for Strong Stochastic Flow Maps}
+\title{SigSSFM: Path-Signature Inputs for Strong Stochastic Flow Maps}
 \author{Federico Ganzer\\
   \normalsize Department of Engineering, University of Cambridge\\
   \normalsize \fillin{email, co-authors}}
@@ -115,7 +115,7 @@ For additive noise, a strong stochastic flow map (SSFM) \cite{ssfm} learns this 
 I^{(n)}=\int_s^t\tilde P_n\Big(\frac{r-s}{h}\Big)\,dW_r,\quad n=0,\dots,N-1,
 \label{eq:ssfm}
 \end{equation}
-where $\tilde P_n$ is the $n$-th shifted Legendre polynomial and $I^{(0)}=\Delta W:=W_t-W_s$. Both networks also take $s$ and $t$. The $I^{(n)}$ are independent with law $\mathcal N(0,\frac{h}{2n+1}I_d)$. Training matches short steps to the SDE. On longer steps it enforces (\ref{eq:semigroup}) against two half steps of the network itself, so it needs no simulated end points.
+where $\tilde P_n$ is the $n$-th shifted Legendre polynomial and $I^{(0)}=\Delta W:=W_t-W_s$. Both networks also take $s$ and $t$ and $h$. The $I^{(n)}$ are independent with law $\mathcal N(0,\frac{h}{2n+1}I_d)$. Training matches short steps to the SDE. On longer steps it enforces (\ref{eq:semigroup}) against two half steps of the network itself, so it needs no simulated end points.
 
 \subsection{Path signatures}
 Let $\hat W_r=(r,W_r)$, and let $w=i_1\cdots i_k$ be a word with letters in $\{0,1,\dots,d\}$, where $0$ stands for time and $i$ for $W^i$. Its signature coordinate over $[s,t]$ is the iterated integral \cite{primer,sigml}
