@@ -186,13 +186,14 @@ def measure_map_form(results: Path) -> tuple[list[str], list]:
     return ["problem", "form", "seed", "K", "error_pct"], rows
 
 
-def _vehicle_pair(results: Path):
+def _vehicle_maps(results: Path, runs: dict[str, tuple[str, str]]):
+    """First seed of each run, given as name: (arm, version), and the first four test paths."""
     import path_plots as pp
 
     scaling, maps = {}, {}
-    for arm in ("A0", "B"):
-        (maps[1.0, arm],), test, _ = _load(_runs(results, VEHICLE.format(1), arm)[:1], scaling)
-    return maps, {1.0: pp.test_paths(maps[1.0, "A0"].problem, 4, test["seed"], test["fine_steps"], test["fine_steps"] // 128)}
+    for name, run in runs.items():
+        (maps[1.0, name],), test, _ = _load(_runs(results, VEHICLE.format(1), *run)[:1], scaling)
+    return maps, {1.0: pp.test_paths(maps[1.0, name].problem, 4, test["seed"], test["fine_steps"], test["fine_steps"] // 128)}
 
 
 def measure_same_inputs(results: Path) -> tuple[list[str], list]:
@@ -200,16 +201,18 @@ def measure_same_inputs(results: Path) -> tuple[list[str], list]:
 
     from sigssfm.keys import derive
 
-    D = pp.same_inputs(*_vehicle_pair(results), 1.0, derive(0, "floors", 2), 1000)
+    runs = {"A0": ("A0", "-ssfm-h"), "B": ("B", "-odd_even-h"), "E": ("E", "-odd_even-h")}
+    D = pp.same_inputs(*_vehicle_maps(results, runs), 1.0, derive(0, "floors", 2), 1000, arms=tuple(runs))
     if D["spread_of_inputs"] > 1e-9:
         raise SystemExit("same_inputs: the noise paths do not share their coefficients")
-    return ["missed_area", "x", "y", "A0_x", "A0_y", "B_x", "B_y"], np.column_stack([D["missed"], D["true"], D["A0"], D["B"]]).tolist()
+    head = ["missed_area", "x", "y", *(f"{name}_{k}" for name in ("ssfm", "order2", "order3") for k in "xy")]
+    return head, np.column_stack([D["missed"], D["true"], *(D[a] for a in runs)]).tolist()
 
 
 def measure_tracks(results: Path) -> tuple[list[str], list]:
     import path_plots as pp
 
-    maps, data = _vehicle_pair(results)
+    maps, data = _vehicle_maps(results, {a: (a, "-odd_even-h") for a in ("A0", "B")})
     x0, raw, X = data[1.0]
     rows = [[i, "true", j / 128, *X[i, j, :2]] for i in range(4) for j in range(129)]
     for arm in ("A0", "B"):
@@ -273,16 +276,18 @@ def fig_same_inputs(width: float, table: Table):
     edges = np.linspace(-1.25, 1.25, 11)
     colours, norm = mpl.colormaps["coolwarm"].resampled(10), mpl.colors.BoundaryNorm(edges, 10)
     group = np.clip(np.digitize(D["missed_area"], edges) - 1, 0, 9)
-    fig, axes = plot_style.subplots(1, 3, figsize=(width, 0.345 * width), sharey=True)
+    panels = {"": "True end points\n1,000 noise paths", "ssfm": "SSFM\n3 coefficients", "order2": "Signature, order 2\nadds the Lévy area",
+              "order3": "Signature, order 3\nadds the level-3 words"}  # fmt: skip
+    fig, axes = plot_style.subplots(1, 4, figsize=(width, 0.24 * width + 1.13), sharey=True)
     half = 1.06 * np.abs(true - true.mean(0)).max()
-    for ax, arm, title in zip(axes, ("", "A0", "B"), ("True end points", "Map with 3 coefficients", "Map with 3 coefficients + area")):
-        X = true if not arm else np.stack([D[f"{arm}_x"], D[f"{arm}_y"]], 1)
-        if arm:
+    for ax, (name, title) in zip(axes, panels.items()):
+        X = true if not name else np.stack([D[f"{name}_x"], D[f"{name}_y"]], 1)
+        if name:
             ax.plot(*true.T, "o", ms=1.7, mew=0, color=CLOUD)
             distance = ((X - true) ** 2).sum(1).mean() ** 0.5
             ax.text(0.05, 0.05, f"RMS distance {distance:.3f}", transform=ax.transAxes, fontsize=7, color=INK)
-        if arm == "A0":
-            ax.plot(*X.mean(0), MARKERS[arm], color=COLOUR[arm], ms=6.5, mec="white", mew=0.7)
+        if name == "ssfm":
+            ax.plot(*X.mean(0), MARKERS["A0"], color=COLOUR["A0"], ms=6.5, mec="white", mew=0.7)
         else:
             for g in range(10):
                 ax.plot(*X[group == g].T, "o", ms=1.9, mew=0, color=colours(g))
@@ -290,7 +295,7 @@ def fig_same_inputs(width: float, table: Table):
         ax.set_title(title, loc="left")
         ax.set_xlabel("$x$")
     axes[0].set_ylabel("$y$")
-    bar = fig.colorbar(mpl.cm.ScalarMappable(norm, colours), ax=axes, shrink=0.9, aspect=22, pad=0.015, ticks=[-1, -0.5, 0, 0.5, 1])
+    bar = fig.colorbar(mpl.cm.ScalarMappable(norm, colours), ax=axes, location="bottom", shrink=0.5, aspect=35, pad=0.03, ticks=[-1, -0.5, 0, 0.5, 1])
     bar.set_label(r"area minus best estimate, $\alpha-\hat\alpha$")
     bar.solids.set(edgecolor="face", linewidth=0.2)
     bar.outline.set_visible(False)

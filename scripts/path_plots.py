@@ -162,9 +162,9 @@ def fig_tracks(maps: dict, data: dict, cs, K: int, n: int = 4, half: float = 0.2
     return fig
 
 
-def same_inputs(maps: dict, data: dict, c, key, n: int, m: int = 1024) -> dict:
-    """End points after one step for n noise paths that share the A0 inputs of test path 1."""
-    problem = maps[c, "A0"].problem
+def same_inputs(maps: dict, data: dict, c, key, n: int, m: int = 1024, arms=("A0", "B")) -> dict:
+    """End points after one step for n noise paths that share the A0 inputs of test path 1. `arms` must hold B."""
+    problem = maps[c, arms[0]].problem
     d, T = problem.d, problem.T
     raw = jnp.asarray(data[c][1][:1])
     while raw.shape[1] > 1:
@@ -174,8 +174,8 @@ def same_inputs(maps: dict, data: dict, c, key, n: int, m: int = 1024) -> dict:
     w = redraw(key, P.T @ jnp.linalg.inv(P @ P.T) @ zeta, 3, n)
     x0 = jnp.broadcast_to(jnp.asarray(data[c][0][0]), (n, problem.m))
     out = {"true": np.asarray(_solve(problem, x0, w * T**0.5, T / m, m))[:, -1, :2]}
-    raw = draw("legendre", w, N_LEGENDRE)[:, None]
-    for a in ("A0", "B"):
+    for a in arms:
+        raw = draw(maps[c, a].arm.family, w, N_LEGENDRE)[:, None]
         out[a] = map_states(maps[c, a], x0, raw.astype(jnp.float32), 1)[:, -1, :2]
     coef = strat.legendre(w, 3)
     out["missed"] = np.asarray(strat.area_of_polygon(w) - strat.area_estimate(coef))[:, 0]

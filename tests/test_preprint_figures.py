@@ -1,5 +1,6 @@
 """Figures of the preprint: how the measured parts add up, and what reaches the LaTeX document."""
 
+import io
 import re
 import shutil
 import sys
@@ -42,10 +43,24 @@ def test_a_missing_system_is_named(tmp_path):
         pf.main(["--only", "input_sets", "--tables", str(tmp_path / "summary.csv"), "--out", str(tmp_path)])
 
 
+def test_same_inputs_goes_from_the_truth_to_level_3():
+    """Four panels: true end points, SSFM, signature of order 2, signature of order 3, each map with its own distance to the truth."""
+    D = pf.read_data("same_inputs")
+    fig = pf.fig_same_inputs(6.5, None)
+    panels = [ax for ax in fig.axes if ax.get_title(loc="left")]
+    assert [ax.get_title(loc="left").split("\n")[0] for ax in panels] == ["True end points", "SSFM", "Signature, order 2", "Signature, order 3"]
+    assert not panels[0].texts
+    for ax, name in zip(panels[1:], ("ssfm", "order2", "order3")):
+        distance = np.mean((D[f"{name}_x"] - D["x"]) ** 2 + (D[f"{name}_y"] - D["y"]) ** 2) ** 0.5
+        assert f"{distance:.3f}" in ax.texts[0].get_text()
+    pf.plot_style.plt.close(fig)
+
+
 @needs_latex
 @pytest.mark.parametrize("width", [5.5, 6.5])
-def test_legends_are_not_cut_off(width):
-    """No legend is wider than the page, with text as wide as LaTeX sets it. 5.5 in is the text width of several conference styles."""
+def test_nothing_is_cut_off(width):
+    """No legend is wider than the page and no title sticks out at the top, with text as large as LaTeX sets it. 5.5 in is the
+    text width of several conference styles."""
     table = pf.Table(ROOT / "results" / "summary.csv")
     with mpl.rc_context():
         pf.plot_style.use()
@@ -54,6 +69,8 @@ def test_legends_are_not_cut_off(width):
             fig = draw(width, table)
             for legend in fig.legends:
                 assert legend.get_window_extent(RendererPgf(fig, None)).width <= fig.bbox.width, name
+            fig.savefig(io.StringIO(), format="pgf")  # places the panels
+            assert fig.get_tightbbox(RendererPgf(fig, None)).y1 <= fig.get_figheight() + 0.01, name
             pf.plot_style.plt.close(fig)
 
 

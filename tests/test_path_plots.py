@@ -21,7 +21,7 @@ from sigssfm.signature import strat
 from sigssfm.train import build_problem
 
 sys.path.insert(0, str(ROOT / "scripts"))
-from path_plots import Map, load_map, main, map_states, redraw  # noqa: E402
+from path_plots import Map, load_map, main, map_states, redraw, same_inputs  # noqa: E402
 
 
 @pytest.mark.parametrize("name", ["A0", "A0p", "B"])
@@ -48,6 +48,23 @@ def test_redraw_keeps_the_inputs_and_varies_the_area():
     np.testing.assert_allclose(strat.legendre(new[7], 3), jnp.broadcast_to(strat.legendre(w[7:8], 3), (200, 3, 2)), atol=1e-12)
     var = jnp.var(strat.area_of_polygon(new), axis=1, ddof=1).mean()
     assert abs(float(var) - 1 / 5) < 0.015
+
+
+def test_same_inputs_gives_every_arm_the_same_noise_paths():
+    """With networks that return zero only the known step is left. It reads the area in B and in E, which store the noise in
+    different forms, so their end points agree path by path. A0 puts its estimate in place of the area: one point for all."""
+    problem, maps = make_problem("vehicle", c=1.0), {}
+    for name in ("A0", "B", "E"):
+        q = n_inputs(ARMS[name], 2)
+        net = Correction.create(problem, np.zeros(q), np.ones(q), width=8, depth=1, key=derive(0, "test", 7))
+        net = jax.tree.map(lambda v: jnp.zeros_like(v) if eqx.is_array(v) else v, net)
+        maps[1.0, name] = Map(problem, ARMS[name], net, make_map(problem)[1], {})
+    w = jax.random.normal(derive(0, "test", 8), (8, 64, 2), jnp.float64) / 8
+    data = {1.0: (np.asarray(problem.start(derive(0, "test", 9), 1)), np.asarray(draw("legendre", w, N_LEGENDRE))[None], None)}
+    D = same_inputs(maps, data, 1.0, derive(0, "test", 10), 50, m=128, arms=("A0", "B", "E"))
+    np.testing.assert_allclose(D["A0"], np.broadcast_to(D["A0"][:1], (50, 2)), atol=1e-6)
+    assert np.std(D["B"], axis=0).max() > 0.01
+    np.testing.assert_allclose(D["E"], D["B"], atol=1e-5)
 
 
 @pytest.mark.parametrize("args,folder", [([], "vehicle-odd_even-h__A0"), (["--runs", "vehicle-odd_even"], "vehicle-odd_even__A0")])
