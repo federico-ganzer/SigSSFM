@@ -11,8 +11,12 @@ differ only here. Config name, name in the brief, and count for d = 2 / d = 3 ch
     E    E     B and the free level-3 coordinates                     13 / 29
     F2   F_2   raw signature words to level 2 only                    10 / 18
     F3   F_3   raw signature words to level 3 only                    36 / 81
+    A0w  A0_w  the raw words i, 0i, 00i                                6 / 9     A0 in raw words
+    Bw   B_w   raw words to level 2, and 00i                          12 / 21    B in raw words
 
-(S, the solver without a network, is in solver.py.)
+(S, the solver without a network, is in solver.py.) The words i, 0i and 00i are fixed linear combinations of zeta_0, zeta_1 and zeta_2,
+and alpha^ij = S(ij) - S(ji). So A0w holds the information of A0 and Bw that of B, and they share their floors. F3 and E are the third
+such pair.
 
 Each arm belongs to a family with one stored form ("raw", float32) and one joining rule:
 
@@ -21,7 +25,7 @@ Each arm belongs to a family with one stored form ("raw", float32) and one joini
     words       signature words to level 3        Chen's rule
 
 `read` turns raw into what the map needs: zeta_0, the area used in the known step, and z. An arm without
-the area never reads alpha: it puts its own best estimate into the known step instead.
+the area never reads it: it puts its own best estimate into the known step instead.
 """
 
 from __future__ import annotations
@@ -45,7 +49,7 @@ class Arm:
     family: str
     N: int = 3  # Legendre coefficients per channel
     area: bool = False  # does the arm see the areas?
-    z: str = "legendre"  # legendre | increments | log3 | words2 | words3
+    z: str = "legendre"  # legendre | increments | log3, or a set of raw words: linear | words2 | words2_00i | words3
 
 
 ARMS: dict[str, Arm] = {
@@ -59,6 +63,8 @@ ARMS: dict[str, Arm] = {
         Arm("E", "E", "words", area=True, z="log3"),
         Arm("F2", "F2", "words", area=True, z="words2"),
         Arm("F3", "F3", "words", area=True, z="words3"),
+        Arm("A0w", "A0w", "words", z="linear"),
+        Arm("Bw", "Bw", "words", area=True, z="words2_00i"),
     )
 }
 
@@ -109,6 +115,13 @@ def first_coefficients(raw: jax.Array, N: int, d: int) -> jax.Array:
 # ---- what the map sees ---------------------------------------------------------------------------------
 
 
+def words_seen(arm: Arm, d: int) -> list[tuple[int, ...]]:
+    """The raw words in z, in order, for an arm that sees raw words."""
+    linear = [(0,) * n + (i,) for n in range(3) for i in range(1, d + 1)]  # i, 0i, 00i: linear in the noise path
+    return {"linear": linear, "words2": strat.noise_words(d, 2), "words2_00i": strat.noise_words(d, 2) + linear[2 * d :],
+            "words3": strat.noise_words(d, 3)}[arm.z]  # fmt: skip
+
+
 def read(arm: Arm, raw: jax.Array, d: int) -> tuple[jax.Array, jax.Array, jax.Array]:
     """(zeta_0 (..., d), area used in the known step (..., d(d-1)/2), z (..., q)), z not yet standardised."""
     lead = raw.shape[:-1]
@@ -123,12 +136,11 @@ def read(arm: Arm, raw: jax.Array, d: int) -> tuple[jax.Array, jax.Array, jax.Ar
     if arm.family == "increments":
         w = raw.reshape(*lead, N_PIECES, d) / N_PIECES**0.5
         return w.sum(axis=-2), strat.area_of_polygon(w), raw
-    zeta0, alpha = raw[..., 1 : d + 1], strat.area_from_words(raw, d)
+    zeta0, zeta = raw[..., 1 : d + 1], strat.legendre_from_words(raw, d)
+    alpha = strat.area_from_words(raw, d) if arm.area else strat.area_estimate(zeta)
     if arm.z == "log3":
-        zeta = strat.legendre_from_words(raw, d).reshape(*lead, -1)
-        return zeta0, alpha, jnp.concatenate([zeta, alpha, strat.level3_from_words(raw, d)], axis=-1)
-    cols = [strat.word_index(w, d) for w in strat.noise_words(d, 2 if arm.z == "words2" else 3)]
-    return zeta0, alpha, raw[..., jnp.asarray(cols)]
+        return zeta0, alpha, jnp.concatenate([zeta.reshape(*lead, -1), alpha, strat.level3_from_words(raw, d)], axis=-1)
+    return zeta0, alpha, raw[..., jnp.asarray([strat.word_index(w, d) for w in words_seen(arm, d)])]
 
 
 def n_inputs(arm: Arm, d: int) -> int:
@@ -143,11 +155,9 @@ def noise_signs(arm: Arm, d: int) -> np.ndarray:
     parity = lambda words: [(-1) ** sum(letter > 0 for letter in w) for w in words]  # noqa: E731
     if arm.z == "increments":
         signs = [-1] * (N_PIECES * d)
-    elif arm.z == "words2":
-        signs = parity(strat.noise_words(d, 2))
-    elif arm.z == "words3":
-        signs = parity(strat.noise_words(d, 3))
-    else:  # legendre and log3 both start with the coefficients
+    elif arm.z not in ("legendre", "log3"):
+        signs = parity(words_seen(arm, d))
+    else:  # both start with the coefficients
         signs = [-1] * (arm.N * d) + [1] * (n_pairs(d) if arm.area else 0)
         if arm.z == "log3":
             signs += parity(strat.free_level3_words(d))

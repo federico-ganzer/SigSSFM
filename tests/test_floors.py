@@ -27,6 +27,17 @@ def test_stored_floors_cover_the_plan():
         assert all(set(table[a]) == {"1", "2", "4", "8"} for a in ARMS)
 
 
+def test_raw_words_have_the_floors_of_their_twins():
+    """A change of basis does not change what the inputs allow. The stored table itself is frozen and does not list them."""
+    import json
+
+    table = floors.stored(Magnet())
+    assert table["A0w"] == table["A0"] and table["Bw"] == table["B"]
+    assert not any({"A0w", "Bw"} & set(v) for v in json.loads(floors.DATA.read_text(encoding="utf-8")).values())
+    small = dict(n=4, M=200, m=32)
+    assert floors.floor(Vehicle(), "Bw", 1, **small) == floors.floor(Vehicle(), "B", 1, **small)
+
+
 @pytest.mark.slow
 @pytest.mark.parametrize("problem", [Vehicle(), Magnet()], ids=lambda p: p.name)
 @pytest.mark.parametrize("arm", ["A0", "A0p", "B", "C", "D", "E", "F2"])

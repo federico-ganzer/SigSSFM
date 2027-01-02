@@ -160,6 +160,28 @@ def area_estimate(zeta: jax.Array) -> jax.Array:
     return jnp.stack(cols, axis=-1)
 
 
+def draw_area(key: jax.Array, zeta: jax.Array) -> jax.Array:
+    """Random alpha for given Legendre coefficients zeta (..., N, d), from one new normal number xi per pair.
+
+    Best estimate plus a normal vector with the covariance that alpha has given zeta. With z = zeta_{N-1}:
+        z ^ zeta_N / sqrt(4 N^2 - 1)    the next term of the series. Its variance is |z|^2 / (4 N^2 - 1) in the planes that contain z
+        all later terms                 variance 1 / (2 N + 1) for every pair, uncorrelated
+    For d = 2 this is alpha = estimate + (|z|^2 / (4 N^2 - 1) + 1 / (2 N + 1))^(1/2) xi.
+    Mean and covariance given zeta are exact. The true remainder is not normal, so its shape is approximate."""
+    N, d = zeta.shape[-2:]
+    z, rest = zeta[..., -1, :], 1.0 / (2 * N + 1)
+    xi = jax.random.normal(key, (*zeta.shape[:-2], len(pairs(d))), zeta.dtype)
+    r2 = jnp.sum(z * z, axis=-1, keepdims=True)
+    # u = Xi z / |z|^2 for the antisymmetric matrix Xi of xi; u ^ z is the part of xi in the planes that contain z
+    u = jnp.zeros_like(z)
+    for k, (i, j) in enumerate(pairs(d)):
+        u = u.at[..., i - 1].add(xi[..., k] * z[..., j - 1]).at[..., j - 1].add(-xi[..., k] * z[..., i - 1])
+    u = u / r2
+    inside = jnp.stack([u[..., i - 1] * z[..., j - 1] - z[..., i - 1] * u[..., j - 1] for i, j in pairs(d)], axis=-1)
+    gain = jnp.sqrt(r2 / (4 * N * N - 1) + rest) - rest**0.5
+    return area_estimate(zeta) + rest**0.5 * xi + gain * inside
+
+
 def area_of_polygon(w: jax.Array) -> jax.Array:
     """alpha of the polygon through the end points of the pieces w (..., m, d), in units of sqrt(h).
     It is the best estimate of alpha from these increments."""

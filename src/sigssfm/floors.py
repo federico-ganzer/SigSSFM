@@ -35,6 +35,7 @@ from sigssfm.sde.simulate import heun_step
 from sigssfm.signature import strat
 
 DATA = Path(__file__).parent / "data" / "floors.json"
+TWINS = {"A0w": "A0", "Bw": "B"}  # the same information in another basis, so the same floor
 
 
 # ---- nested simulation -----------------------------------------------------------------------------------
@@ -157,7 +158,7 @@ def word_floor(problem, K: int, level: int, *, N: int = 3, n: int = 96, M: int =
 
 def floor(problem, arm: str, K: int, **kw) -> tuple[float, float]:
     """(floor, standard error) of an arm by nested simulation."""
-    a = ARMS[arm]
+    a = ARMS[TWINS.get(arm, arm)]
     if a.family == "increments":
         return linear_floor(problem, K, ("increments", N_PIECES), **kw)
     if not a.area:
@@ -191,4 +192,4 @@ def stored(problem, root: Path = ROOT) -> dict:
                 out[k] = {**v, **out.get(k, {})}  # data/floors.json wins
             else:
                 out.setdefault(k, v)
-    return out
+    return out | {new: out[old] for new, old in TWINS.items() if old in out}

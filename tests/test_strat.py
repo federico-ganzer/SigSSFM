@@ -2,11 +2,13 @@
 
 from fractions import Fraction
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 import signax
 
+from sigssfm.keys import derive
 from sigssfm.signature import norm2, orthogonal_basis
 from sigssfm.signature import strat as st
 from sigssfm.signature.words import dense_index
@@ -73,6 +75,28 @@ def test_area_estimate_error(N):
     assert float(jnp.mean(left**2)) == pytest.approx(want, rel=0.06)
 
 
+def test_area_draw_for_two_channels():
+    """Three coefficients: alpha = best estimate + (|zeta_2|^2 / 35 + 1 / 7)^(1/2) xi, with one new normal number per step."""
+    key, zeta = derive(0, "test", 1), jnp.asarray(np.random.default_rng(6).standard_normal((5, 3, 2)))
+    xi = jax.random.normal(key, (5, 1), jnp.float64)
+    want = st.area_estimate(zeta) + jnp.sqrt((zeta[:, 2] ** 2).sum(-1, keepdims=True) / 35 + 1 / 7) * xi
+    np.testing.assert_allclose(st.draw_area(key, zeta), want, atol=1e-12)
+
+
+@pytest.mark.parametrize("d", [2, 3])
+def test_area_draw_has_the_mean_and_covariance_of_the_true_area(d):
+    """Given three coefficients per channel. The true law comes from noise paths that share them, with m straight pieces."""
+    n, m, rng = 20_000, 64, np.random.default_rng(7)
+    zeta = np.array([[0.5, -1.0, 0.3], [1.2, 0.4, -0.7], [1.5, -2.0, 1.0]])[:, :d]
+    P = st._legendre_means(3, m)
+    new = rng.standard_normal((n, m, d)) / m**0.5
+    w = new + np.einsum("lk,nkc->nlc", P.T @ np.linalg.inv(P @ P.T), zeta - np.einsum("kl,nlc->nkc", P, new))
+    true = np.asarray(st.area_of_polygon(jnp.asarray(w)))
+    drawn = np.asarray(st.draw_area(derive(0, "test", 2), jnp.broadcast_to(jnp.asarray(zeta), (n, 3, d))))
+    np.testing.assert_allclose(drawn.mean(0), true.mean(0), atol=0.025)
+    np.testing.assert_allclose(np.cov(drawn.T), np.cov(true.T), atol=1 / m + 0.015)
+
+
 def test_free_level3_words():
     assert st.free_level3_words(2) == [(0, 1, 1), (0, 1, 2), (0, 2, 1), (0, 2, 2), (1, 1, 2), (1, 2, 2)]
     assert len(st.free_level3_words(3)) == 17
@@ -81,8 +105,6 @@ def test_free_level3_words():
 def test_level3_coordinates_fix_the_signature():
     """zeta_0..zeta_2, alpha and the free level-3 coordinates determine every word to level 3: a change of
     the path that keeps them all keeps the words. Checked by rank: words are smooth functions of 13 numbers."""
-    import jax
-
     d = 2
     w = _noise(d, n=1, m=16, seed=5)
     coords = lambda u: jnp.concatenate([  # noqa: E731
