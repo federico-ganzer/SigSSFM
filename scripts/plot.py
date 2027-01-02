@@ -1,13 +1,6 @@
-"""Path error against the number of steps, one panel per system: trained maps, single seeds, and floors.
+"""Path error against the number of steps, one panel per system.
 
-    uv run python scripts/plot.py                         all finished runs
-    uv run python scripts/plot.py --only magnet --arms A0 B C E
-    uv run python scripts/plot.py --only vehicle --map main --arms A0 A0p B
-    uv run python scripts/plot.py --only magnet --map log_h plain
-
-Each protocol has panels of its own: main, log_h (stage 3: networks that see sqrt h and log h) and plain (stages 1 and 2: the plain
-map as well). --map keeps some of them.
-Writes results/figures/path_error.pdf and .png (--name for another file name).
+    uv run python scripts/plot.py [--only magnet] [--map main log_h plain] [--arms A0 B]
 """
 
 from __future__ import annotations
@@ -25,18 +18,17 @@ from summary import KS, LOG_H, PLAIN, collect, ending, ordered
 from sigssfm import plot_style
 from sigssfm.config import ROOT
 
-SYSTEMS = ["pilot", "vehicle", "magnet"]  # order of the panels
-PROTOCOLS = {"main": "", "log_h": LOG_H, "plain": PLAIN}  # --map, and the ending of the system name
-MARKERS = {"A0": "o", "A0p": "s", "B": "D", "B-euler": "d", "C": "^", "D": "v", "E": "P", "F2": "X", "F3": "*"}
+SYSTEMS = ["pilot", "vehicle", "magnet"]
+PROTOCOLS = {"main": "", "log_h": LOG_H, "plain": PLAIN}
+MARKERS = {"A0": "o", "A0-ssfm": "h", "A0w": "8", "A0p": "s", "B": "D", "B-euler": "d", "Bw": "p", "C": "^", "D": "v", "E": "P", "F2": "X", "F3": "*"}
 
 
 def colour(arm: str) -> str:
-    """A variant such as B-euler has the colour of its arm and a marker of its own."""
-    return plot_style.color(arm.partition("-")[0])
+    """Variants take the colour of their arm."""
+    return plot_style.color(arm.partition("-")[0].removesuffix("w"))
 
 
 def title(problem: str) -> str:
-    """'vehicle(T=1, c=1, sigma_v=0.5, ...)' -> 'Vehicle, c = 1'."""
     if e := ending(problem):
         return title(problem.removesuffix(e)) + e
     name, _, rest = problem.partition("(")

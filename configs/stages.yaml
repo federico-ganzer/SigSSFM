@@ -1,8 +1,9 @@
 # Run plan. Each entry is a run spec (layers, overrides, grid) with its arms and seeds.
 # scripts/stage.py runs a stage on this machine or submits it to Slurm. Arm S has no network and is not counted.
-# Stages 1 and 2 (47 + 80 training runs) use the plain map. Stage 3 (120) repeats their experiments with the odd/even map. Stage 4 (10)
+# Stages 1 and 2 (47 + 75 training runs) use the plain map. Stage 3 (120) repeats their experiments with the odd/even map. Stage 4 (10)
 # tried networks that see h in place of sqrt h and log h. Stage 5 (120) repeats stage 3 with these networks. It is the main protocol
 # since 31 December and holds the ten runs of stage 4. Both changes were chosen after the results of the stages before them.
+# Stage 6 (35) adds to stage 5: the target ablation, SSFM's own map, and A0 and B in raw words. Planned on 2 January 2027.
 stage1:
   unit_test:            # pilot problem with this code: 2 runs, not evidence
     layers: [configs/base.yaml, configs/plain_map.yaml, configs/pilot/default.yaml]
@@ -37,13 +38,7 @@ stage2:                 # only if H1 holds
     layers: [configs/base.yaml, configs/plain_map.yaml, configs/vehicle/weak.yaml]
     arms: [A0, B]
     seeds: [0, 1, 2, 3, 4]
-  euler_target:         # 5 runs: SSFM's Euler step in place of the second-order step
-    layers: [configs/base.yaml, configs/plain_map.yaml, configs/vehicle/default.yaml]
-    set: [map.small_step=euler]
-    grid: {problem.c: [1]}
-    arms: [B]
-    seeds: [0, 1, 2, 3, 4]
-    name: vehicle-euler__B
+  # The target ablation, planned here for the plain map, was never run. Stage 6 has it for the map of the main protocol.
   solver_vehicle:       # price of an error level in drift evaluations, seconds to run
     layers: [configs/base.yaml, configs/plain_map.yaml, configs/vehicle/default.yaml]
     grid: {problem.c: [1]}
@@ -107,4 +102,30 @@ stage5:                 # main protocol
   weak_noise:           # 10 runs
     layers: [configs/base.yaml, configs/vehicle/weak.yaml]
     arms: [A0, B]
+    seeds: [0, 1, 2, 3, 4]
+
+stage6:                 # each part changes one thing in stage 5 and is compared with its runs
+  euler_target:         # 5 runs: SSFM's Euler step in place of the second-order step, written in and matched. The even part starts at h
+    layers: [configs/base.yaml, configs/vehicle/default.yaml]
+    set: [map.small_step=euler]
+    grid: {problem.c: [1]}
+    arms: [B]
+    seeds: [0, 1, 2, 3, 4]
+  ssfm_vehicle:         # 5 runs: SSFM's own map, nothing known written in, matched to the Euler step
+    layers: [configs/base.yaml, configs/ssfm_map.yaml, configs/vehicle/default.yaml]
+    grid: {problem.c: [1]}
+    arms: [A0]
+    seeds: [0, 1, 2, 3, 4]
+  ssfm_magnet:          # 5 runs
+    layers: [configs/base.yaml, configs/ssfm_map.yaml, configs/magnet/default.yaml]
+    arms: [A0]
+    seeds: [0, 1, 2, 3, 4]
+  words_vehicle:        # 10 runs: A0 and B in raw signature words, same information and floors
+    layers: [configs/base.yaml, configs/vehicle/default.yaml]
+    grid: {problem.c: [1]}
+    arms: [A0w, Bw]
+    seeds: [0, 1, 2, 3, 4]
+  words_magnet:         # 10 runs
+    layers: [configs/base.yaml, configs/magnet/default.yaml]
+    arms: [A0w, Bw]
     seeds: [0, 1, 2, 3, 4]

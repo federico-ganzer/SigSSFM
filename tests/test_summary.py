@@ -19,13 +19,14 @@ LOG_H = {"step_input": None}  # stage 3
 PLAIN = {"step_input": None, "split": None}  # stages 1 and 2
 
 
-def _run(root, arm, seed, err, smoke=False, status="done", split="odd_even", step_input="h", small_step="second_order"):
-    d = root / f"{split}-{step_input}-{small_step}__{arm}" / "default" / f"seed{seed}"
+def _run(root, arm, seed, err, smoke=False, status="done", split="odd_even", step_input="h", small_step="second_order", form=None):
+    d = root / f"{split}-{step_input}-{small_step}-{form}__{arm}" / "default" / f"seed{seed}"
     d.mkdir(parents=True)
     K = {str(k): {"error": e, "error_pct": 100 * e, "floor_pct": None, "learning": None} for k, e in err.items()}
     rec = {"problem": "p", "arm": arm, "seed": seed, "status": status, "spread": 1.0, "smoke": smoke, "K": K, "train_seconds": 60.0}
     (d / "final.json").write_text(json.dumps(rec))
-    cfg = {"map": {"small_step": small_step, **({"split": split} if split else {})}, "net": {"step_input": step_input} if step_input else {}}
+    options = {k: v for k, v in (("split", split), ("form", form)) if v}
+    cfg = {"map": {"small_step": small_step, **options}, "net": {"step_input": step_input} if step_input else {}}
     (d / "config.yaml").write_text(yaml.safe_dump(cfg))
 
 
@@ -98,6 +99,19 @@ def test_every_config_has_its_protocol_in_the_name(tmp_path):
     assert {(r["arm"], r["problem"]) for r in summary.collect(tmp_path)} == {("B", "p, log h"), ("C", "p, plain map, h")}
 
 
+def test_variants_of_stage_6_stand_next_to_the_main_runs(tmp_path):
+    """SSFM's own map, B with an Euler step and the raw-word arms are rows of the same system, each paired with its twin."""
+    ssfm = {"split": None, "small_step": "euler", "form": "ssfm"}
+    for arm, e, version in (("A0", 0.10, {}), ("B", 0.04, {}), ("A0", 0.20, ssfm), ("B", 0.05, {"small_step": "euler"}), ("A0w", 0.11, {}), ("Bw", 0.02, {})):
+        for s in range(2):
+            _run(tmp_path, arm, s, dict.fromkeys((1, 2, 4, 8), e), **version)
+    rows = summary.collect(tmp_path)
+    assert {r["problem"] for r in rows} == {"p"}
+    assert summary.ordered(r["arm"] for r in rows) == ["A0", "A0-ssfm", "A0w", "B", "B-euler", "Bw"]
+    ratio = {(c["arm"], c["against"]): c["ratio"] for c in summary.compare(rows) if c["K"] == 4}
+    assert ratio == pytest.approx({("B", "A0"): 0.4, ("A0-ssfm", "A0"): 2.0, ("B", "A0-ssfm"): 0.2, ("B-euler", "B"): 1.25, ("A0w", "A0"): 1.1, ("Bw", "B"): 0.5})
+
+
 def test_the_solver_belongs_to_every_protocol(tmp_path, capsys):
     """Arm S has no map: one table of its errors, and its steps to the error of each map under every protocol."""
     _run(tmp_path, "S", 0, {k: 1.0 / k for k in (1, 2, 4, 8, 16, 32, 64)}, **PLAIN)
@@ -132,6 +146,14 @@ def test_a_figure_can_show_some_protocols_only(tmp_path, monkeypatch, args, pane
     assert plot.main(["--results", str(tmp_path), *args]) == 0
     plot.plot_style.plt.close("all")
     assert titles == panels
+
+
+@pytest.mark.parametrize("arm,variants", [("A0", ["A0-ssfm", "A0w"]), ("B", ["B-euler", "Bw"])])
+def test_every_variant_has_the_colour_of_its_arm_and_a_marker_of_its_own(arm, variants):
+    import plot
+
+    assert {plot.colour(v) for v in variants} == {plot.colour(arm)}
+    assert len({plot.MARKERS[v] for v in (arm, *variants)}) == 3
 
 
 def test_variants_of_an_arm_share_its_colour_and_not_its_marker(tmp_path, monkeypatch):

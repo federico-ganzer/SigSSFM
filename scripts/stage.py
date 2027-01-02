@@ -1,15 +1,8 @@
-"""Run a stage of the run plan (configs/stages.yaml), here or on the cluster.
+"""Run a stage of configs/stages.yaml, here or on Slurm. Finished runs are skipped.
 
-    uv run python scripts/stage.py 1 --list              the runs and which are finished
-    uv run python scripts/stage.py 1 --smoke             every configuration once, <= 200 updates
-    uv run python scripts/stage.py 1 --jobs 4            run on this machine, 4 at a time, one core each
-    uv run python scripts/stage.py 1 --only unit_test    part of a stage
-    uv run python scripts/stage.py 1 --slurm [--dry-run] submit as one job array (slurm/cluster.yaml)
-    uv run python scripts/stage.py 1 --slurm --smoke     the smoke runs as cluster jobs, to test the set-up
-
-Finished runs are skipped, so the same command continues an interrupted stage. The test paths are
-built once, before the first run. Output of each run: results/<name>/<grid>/seed<k>/, and what it
-prints: results/logs/.
+    uv run python scripts/stage.py 6 --list
+    uv run python scripts/stage.py 6 --jobs 4
+    uv run python scripts/stage.py 6 --slurm [--smoke] [--dry-run]
 """
 
 from __future__ import annotations
@@ -43,7 +36,7 @@ def stage_runs(stage: str, only: list[str] | None = None, smoke: bool = False) -
 
 
 def prepare(runs, smoke: bool = False) -> None:
-    """Build the cached test paths that these runs read."""
+    """Build the cached test paths."""
     from sigssfm.evaluate import TestSet
     from sigssfm.inputs import ARMS
     from sigssfm.train import build_problem, smoke_config
@@ -60,7 +53,7 @@ def prepare(runs, smoke: bool = False) -> None:
 
 
 def one_core_env() -> dict:
-    """One core per run: XLA sizes its thread pool by NPROC."""
+    """XLA sizes its thread pool by NPROC."""
     return {**os.environ, "JAX_PLATFORMS": "cpu", "NPROC": "1", "OMP_NUM_THREADS": "1", "PYTHONUTF8": "1"}
 
 
@@ -99,7 +92,7 @@ def run_local(stage: str, runs, only, jobs: int, smoke: bool) -> int:
 
 
 def index_list(idx: list[int]) -> str:
-    """[0, 1, 2, 5] -> '0-2,5' (Slurm's --array syntax)."""
+    """[0, 1, 2, 5] -> '0-2,5'"""
     parts, i = [], 0
     while i < len(idx):
         j = i
@@ -130,7 +123,7 @@ def main(argv=None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("stage", help="1 to 5")
+    ap.add_argument("stage", help="1 to 6")
     ap.add_argument("--only", nargs="*", default=None, metavar="PART", help="parts of the stage, as named in configs/stages.yaml")
     ap.add_argument("--list", action="store_true", help="print the runs and exit")
     ap.add_argument("--jobs", type=int, default=1, help="runs at a time on this machine, one core each")

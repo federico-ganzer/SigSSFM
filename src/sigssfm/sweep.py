@@ -49,13 +49,17 @@ def slug(gp: dict) -> str:
 
 def default_name(layers: list[str], cfg: dict) -> str:
     """Last layer, protocol and arm. configs/vehicle/default.yaml + arm B -> 'vehicle-odd_even-h__B'. With configs/log_h.yaml:
-    'vehicle-odd_even__B', with configs/plain_map.yaml: 'vehicle-default__B'. configs/vehicle/weak.yaml -> 'vehicle-weak-odd_even-h__B'."""
+    'vehicle-odd_even__B', with configs/plain_map.yaml: 'vehicle-default__B'. configs/vehicle/weak.yaml -> 'vehicle-weak-odd_even-h__B'.
+    map.small_step=euler -> 'vehicle-odd_even-h-euler__B'. SSFM's own map (configs/ssfm_map.yaml), arm A0 -> 'vehicle-ssfm-h__A0'."""
     last = Path(layers[-1])
     stem = last.stem if last.parent.name == "configs" else f"{last.parent.name}-{last.stem}"
-    if cfg["map"].get("split"):
-        stem = f"{stem.removesuffix('-default')}-{cfg['map']['split']}"
+    form = cfg["map"].get("form")
+    if kind := form or cfg["map"].get("split"):
+        stem = f"{stem.removesuffix('-default')}-{kind}"
     if cfg["net"].get("step_input"):
         stem = f"{stem}-{cfg['net']['step_input']}"
+    if cfg["map"]["small_step"] == "euler" and not form:
+        stem = f"{stem}-euler"
     return f"{stem}__{cfg['arm']}"
 
 

@@ -1,24 +1,9 @@
-"""Tables over all finished runs: errors, floors, paired comparisons between arms, and cost. Numbers only.
+"""Tables over all finished runs: path errors, floors, ratios between arms paired by seed, cost.
 
-    uv run python scripts/summary.py [--results results]
+    uv run python scripts/summary.py
 
-Prints Markdown tables (paste them into experiment_logs/) and writes results/summary.csv (one row per
-run and number of steps) and results/comparisons.csv.
-
-A comparison pairs two arms by seed. It gives the ratio of path errors (geometric mean over seeds), its
-95% interval (t interval of the mean log ratio) and how many seeds agree in sign. The rule for calling
-one arm better is fixed in advance: the interval excludes 1 and at least 4 of 5 seeds agree.
-
-The last table is for the second part of H1: the gain error(A0)^2 - error(B)^2 of every system, paired by
-seed, next to the same difference of the floors. On the vehicle it should grow with c. Equal learning
-errors in the two arms cancel in it, which they do not in the ratio.
-
-Runs of the main protocol (map.split = odd_even and net.step_input = h in the config) carry the bare name of the system. Runs of
-earlier protocols form systems of their own: "..., log h" for stage 3, whose networks see sqrt h and log h in place of h, and
-"..., plain map" for stages 1 and 2, which also have the plain map. Two more tables pair every arm with the same arm and seed under
-the protocol that differs in one setting: the main one with stage 3, and stage 3 with stages 1 and 2. Arm S has no map and serves all.
-
-A variant of an arm has a name of its own. B-euler: B with the Euler-Maruyama step in place of the second-order step.
+Prints Markdown and writes results/summary.csv and results/comparisons.csv.
+Systems ending in ", log h" are runs of stage 3, those in ", plain map" runs of stages 1 and 2.
 """
 
 from __future__ import annotations
@@ -37,26 +22,25 @@ from scipy import stats
 from sigssfm.config import ROOT
 
 KS = (1, 2, 4, 8)
-# (arm, against, which question the pair answers)
+# arm, reference, question
 PAIRS = [("B", "A0", "H1"), ("B", "A0p", "H1"), ("B", "C", "H2a"), ("B", "D", "H2a"), ("E", "B", "H2b"),
-         ("F2", "A0", "basis"), ("F2", "B", "basis"), ("F3", "E", "basis"), ("B-euler", "B", "target")]  # fmt: skip
-ORDER = ["A0", "A0p", "B", "B-euler", "C", "D", "E", "F2", "F3", "S"]
-LOG_H, PLAIN = ", log h", ", plain map"  # endings of the system name: stage 3, stages 1 and 2
-# The ending for every (map.split, net.step_input). The main protocol has none, a mix that belongs to no stage has one of its own.
-# A config without the key step_input means sqrt_log, as in flowmap.Correction.
+         ("F2", "A0", "basis"), ("F2", "B", "basis"), ("F3", "E", "basis"), ("A0w", "A0", "basis"), ("Bw", "B", "basis"),
+         ("B-euler", "B", "target"), ("A0-ssfm", "A0", "SSFM"), ("B", "A0-ssfm", "SSFM")]  # fmt: skip
+ORDER = ["A0", "A0-ssfm", "A0w", "A0p", "B", "B-euler", "Bw", "C", "D", "E", "F2", "F3", "S"]
+LOG_H, PLAIN = ", log h", ", plain map"
+# (map.split, net.step_input) -> ending of the system name
 ENDINGS = {("odd_even", "h"): "", ("odd_even", "sqrt_log"): LOG_H, (None, "sqrt_log"): PLAIN, (None, "h"): PLAIN + ", h"}
-# Protocols that differ in one setting: (new, old, question, title of the table)
+# new, old, question, title
 CHANGES = [("", LOG_H, "step input", "Networks that see h against networks that see sqrt h and log h"),
            (LOG_H, PLAIN, "map", "Odd/even map against the plain map")]  # fmt: skip
 
 
 def ending(problem: str) -> str:
-    """The part of a system name that stands for the protocol."""
     return max((e for e in ENDINGS.values() if problem.endswith(e)), key=len)
 
 
 def collect(root: Path) -> list[dict]:
-    """One row per run and number of steps, from the final.json files. Smoke runs are left out."""
+    """One row per run and number of steps."""
     rows = []
     for f in sorted(root.glob("*/*/seed*/final.json")):
         if "smoke" in f.relative_to(root).parts:
@@ -65,8 +49,10 @@ def collect(root: Path) -> list[dict]:
         if rec.get("smoke"):
             continue
         cfg = yaml.safe_load((f.parent / "config.yaml").read_text(encoding="utf-8"))
-        arm = rec["arm"] + ("-euler" if cfg["map"]["small_step"] == "euler" else "")
-        problem = rec["problem"] + ("" if arm == "S" else ENDINGS[cfg["map"].get("split"), cfg["net"].get("step_input", "sqrt_log")])
+        form = cfg["map"].get("form")
+        arm = rec["arm"] + (f"-{form}" if form else "-euler" if cfg["map"]["small_step"] == "euler" else "")
+        split = "odd_even" if form else cfg["map"].get("split")  # SSFM's map has no split
+        problem = rec["problem"] + ("" if arm == "S" else ENDINGS[split, cfg["net"].get("step_input", "sqrt_log")])
         for K, v in rec["K"].items():
             rows.append({"problem": problem, "arm": arm, "K": int(K), "seed": rec["seed"], "status": rec["status"],
                          "error": v["error"], "error_pct": v["error_pct"], "floor_pct": v.get("floor_pct"),
@@ -81,12 +67,11 @@ def ordered(arms) -> list[str]:
 
 
 def systems(rows: list[dict]) -> list[str]:
-    """Names of the systems, those of the main protocol first."""
     return sorted(dict.fromkeys(r["problem"] for r in rows), key=lambda p: [*ENDINGS.values()].index(ending(p)))
 
 
 def paired_ratio(new, old) -> dict:
-    """Ratio of the errors new / old, paired: geometric mean, 95% t interval, pairs below 1."""
+    """Geometric mean of new / old, 95% t interval, and pairs below 1."""
     d = np.log(np.asarray(new) / np.asarray(old))
     n = len(d)
     half = stats.t.ppf(0.975, n - 1) * d.std(ddof=1) / n**0.5 if n > 1 else float("nan")
@@ -95,7 +80,6 @@ def paired_ratio(new, old) -> dict:
 
 
 def compare(rows: list[dict]) -> list[dict]:
-    """Paired ratios of path errors for every pair of arms with common seeds."""
     err = {(r["problem"], r["arm"], r["K"], r["seed"]): r["error"] for r in rows if r["status"] == "done"}
     out = []
     for problem in systems(rows):
@@ -110,7 +94,7 @@ def compare(rows: list[dict]) -> list[dict]:
 
 
 def compare_versions(rows: list[dict]) -> list[dict]:
-    """Every arm against itself under the protocol that differs in one setting: paired ratios over the common seeds."""
+    """Each arm against itself under the previous protocol."""
     err = {(r["problem"], r["arm"], r["K"], r["seed"]): r["error"] for r in rows if r["status"] == "done"}
     out = []
     for new, old, question, _ in CHANGES:
@@ -126,8 +110,7 @@ def compare_versions(rows: list[dict]) -> list[dict]:
 
 
 def gains(rows: list[dict]) -> list[dict]:
-    """error(A0)^2 - error(B)^2 in squared % of the spread, paired by seed: mean, 95% t interval, seeds above
-    zero, and the same difference of the floors (nan if a floor is missing)."""
+    """error(A0)^2 - error(B)^2 in squared % of the spread, paired by seed, and the same from the floors."""
     val = {(r["problem"], r["arm"], r["K"], r["seed"]): r for r in rows if r["status"] == "done"}
     out = []
     for problem in systems(rows):
@@ -147,8 +130,7 @@ def gains(rows: list[dict]) -> list[dict]:
 
 
 def steps_needed(solver: dict[int, float], target: float) -> float:
-    """Steps (= drift evaluations) at which the solver reaches the error `target`, by log-log interpolation.
-    inf if it never does within the steps tried."""
+    """Solver steps that reach the error `target`, by log-log interpolation. inf if out of range."""
     Ks = sorted(solver)
     if solver[Ks[0]] <= target:
         return float(Ks[0])

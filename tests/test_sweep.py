@@ -71,11 +71,11 @@ def test_resume_guard(tmp_path):
 
 
 def test_run_plan_counts():
-    """47 training runs in stage 1 and 80 in stage 2, every one in its own folder."""
+    """47 training runs in stage 1 and 75 in stage 2, every one in its own folder."""
     from stage import index_list, stage_runs
 
     one, two = stage_runs("1"), stage_runs("2")
-    assert len(one) == 47 and sum(r.cfg["arm"] != "S" for r in two) == 80
+    assert len(one) == 47 and sum(r.cfg["arm"] != "S" for r in two) == 75
     dirs = [r.run_dir for r in one + two]
     assert len(set(dirs)) == len(dirs)
     assert index_list([0, 1, 2, 5, 7, 8]) == "0-2,5,7-8"
@@ -99,13 +99,13 @@ def test_finished_runs_keep_their_hash():
 
 
 def test_stage_3_changes_the_map_alone():
-    """It repeats stages 1 and 2 without the unit test, the Euler ablation, and arm S, which has no map."""
+    """It repeats stages 1 and 2 without the unit test and arm S, which has no map."""
     from stage import stage_runs
 
     new, old = stage_runs("3"), stage_runs("1") + stage_runs("2")
     assert len(new) == 120 and all(r.cfg["map"] == ODD_EVEN for r in new)
     assert len({r.run_dir for r in new + old}) == len(new + old)
-    old = [r for r in old if r.cfg["problem"]["name"] != "pilot" and r.cfg["arm"] != "S" and r.cfg["map"]["small_step"] == "second_order"]
+    old = [r for r in old if r.cfg["problem"]["name"] != "pilot" and r.cfg["arm"] != "S"]
     rest = [sorted(config_hash({**r.cfg, "map": None}) for r in runs) for runs in (new, old)]
     assert rest[0] == rest[1]
 
@@ -136,6 +136,24 @@ def test_main_plan_changes_the_step_input_alone():
     assert _without_step_input(main) == sorted(config_hash(r.cfg) for r in old)
     same = lambda runs: {(r.run_dir, config_hash(r.cfg)) for r in runs}  # noqa: E731
     assert same(trial) < same(main)  # so they count as finished
+
+
+def test_stage_6_changes_one_thing_at_a_time():
+    """35 runs, each the twin of a run of the main protocol but for one change: the small step of B (vehicle), the map of A0 (both systems),
+    or raw words in place of the coefficients of A0 and B (both systems)."""
+    from stage import stage_runs
+
+    new, main = stage_runs("6"), {(r.cfg["problem"]["name"], r.cfg["arm"], r.seed): r.cfg for r in stage_runs("5", ["vehicle", "magnet"])}
+    assert len(new) == 35 and not {r.run_dir for r in new} & {r.run_dir for stage in "12345" for r in stage_runs(stage)}
+    change = {}
+    for r in new:
+        twin = main[r.cfg["problem"]["name"], r.cfg["arm"].removesuffix("w"), r.seed]
+        keys = {k for k in twin if r.cfg[k] != twin[k]}
+        assert len(keys) == 1, r.name
+        change.setdefault(r.name, set()).add((*keys, json.dumps(r.cfg[keys.pop()])))
+    euler, ssfm = json.dumps({"small_step": "euler", "split": "odd_even"}), json.dumps({"small_step": "euler", "form": "ssfm"})
+    assert change == {"vehicle-odd_even-h-euler__B": {("map", euler)}, "vehicle-ssfm-h__A0": {("map", ssfm)}, "magnet-ssfm-h__A0": {("map", ssfm)},
+                      **{f"{s}-odd_even-h__{a}": {("arm", f'"{a}"')} for s in ("vehicle", "magnet") for a in ("A0w", "Bw")}}  # fmt: skip
 
 
 def test_job_file():

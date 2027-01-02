@@ -3,11 +3,12 @@
 # 31 December, after those of stages 3 and 4. The rest dates from before the first run. configs/log_h.yaml gives back the protocol
 # of stage 3, configs/plain_map.yaml that of stages 1 and 2.
 seed: 0
-arm: B                      # A0 | A0p | B | C | D | E | F2 | F3 | S
+arm: B                      # A0 | A0p | B | C | D | E | F2 | F3 | A0w | Bw | S
 problem: {name: vehicle}
 map:
-  small_step: second_order  # second_order | euler (target ablation, plain map only: Euler-Maruyama step written in and matched)
+  small_step: second_order  # second_order | euler (target ablation: Euler-Maruyama step written in and matched, h N_even in place of h^2 N_even)
   split: odd_even           # Phi + h^(3/2) N_odd + h^2 N_even. Without the key (configs/plain_map.yaml): Phi + h^(3/2) N
+                            # form: ssfm (configs/ssfm_map.yaml) gives SSFM's own map instead, x + h f + sqrt(h) G zeta_0
 net:                        # f and G each
   width: 64
   depth: 3                  # hidden layers
