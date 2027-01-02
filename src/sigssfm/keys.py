@@ -23,6 +23,7 @@ PURPOSES: dict[str, int] = {
     "test_noise": 7,  # noise of the test paths
     "floors": 8,  # nested simulation
     "solver": 9,  # solver runs of arm S
+    "checks": 10,  # checks on trained maps
     "test": 100,  # unit tests
 }
 

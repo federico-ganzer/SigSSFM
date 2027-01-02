@@ -13,7 +13,7 @@ A strong stochastic flow map (SSFM) jumps from the state at one time to the stat
 |---|---|
 | `src/sigssfm/` | the package; `inputs.py` defines the arms, `flowmap.py` the map, `train.py` the loss |
 | `configs/` | protocol, benchmarks, run plan (`stages.yaml`) |
-| `scripts/` | stages, single runs, tables, plots, floors, timing |
+| `scripts/` | stages, single runs, tables, plots, checks on trained maps, floors, timing |
 | `figures/preprint/` | figures of the preprint as PGF files, drawn by `scripts/preprint_figures.py`, and their data |
 | `tests/` | checks of the maths and of the training loop |
 | `experiments_proposals/` | source of the brief |
