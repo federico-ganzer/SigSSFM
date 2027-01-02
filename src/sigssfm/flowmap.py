@@ -15,8 +15,15 @@ Without the key `split` in the config the map is the plain one, Psi = Phi + h^(3
 map of the protocol until 30 December 2026 (stages 1 and 2). Its even part has a mean over the noise, which is a drift
 error of order sqrt(h).
 
-small_step = "euler" replaces Phi in the plain map by the Euler-Maruyama step, whose error is of order h, and the factor
-h^(3/2) by h. This is SSFM's own small step, kept for the target ablation.
+small_step = "euler" replaces Phi by the Euler-Maruyama step, written in and matched: SSFM's own small step, for the target ablation. It
+leaves out the terms with two noise factors, which are even and of order h. The even part therefore gets the factor h in place of h^2, and
+the odd part keeps h^(3/2). In the plain map both get h.
+
+form = "ssfm" gives SSFM's own map, with nothing known written in:
+    Psi(x, h, z) = x + h f(x, h, z) + sqrt(h) G(x, h, z) zeta_0
+f and G learn the drift and the noise fields, because short steps are matched to the known step (the Euler step in configs/ssfm_map.yaml).
+SSFM assumes additive noise and does not show x to G. Here G has to see it, since the noise depends on the state. One network call per step.
+For the magnet the increment after x is a rotation vector, as in every other map here, so |m| = 1 stays built in.
 
 The networks see the step length h itself, in units of time. For fixed z the exact N_odd and N_even are power series in h, so they
 settle as h goes to 0. Without the key `step_input` in the config the networks see sqrt h and log h in place of h, as in the protocol
@@ -34,6 +41,8 @@ from sigssfm.nets import make_mlp
 
 SMALL_STEPS = ("second_order", "euler")
 SPLITS = (None, "odd_even")
+FORMS = (None, "ssfm")
+EVEN = {"second_order": 2, "euler": 1}  # power of h at which the even part starts, after this known step
 STEP_INPUTS = {"sqrt_log": (jnp.sqrt, lambda h: jnp.log(h) / 3.0), "h": (lambda h: h,)}  # what the networks see of the step length
 
 
@@ -71,43 +80,52 @@ class Correction(eqx.Module):
             tuple(float(v) for v in mean), tuple(float(v) for v in std), tuple(problem.net), problem.m, problem.d, step_input,
         )  # fmt: skip
 
-    def __call__(self, x, h, zeta0, z):
+    def parts(self, x, h, z):
+        """f (m,) and G (m, d) for one sample."""
         s = (z.astype(jnp.float32) - jnp.asarray(self.mean, jnp.float32)) / jnp.asarray(self.std, jnp.float32)
         head = jnp.stack([g(h) for g in STEP_INPUTS[self.step_input]])
         inp = jnp.concatenate([x[jnp.asarray(self.see)], head]).astype(jnp.float32)
         inp = jnp.concatenate([inp, s])
-        G = self.G(inp).reshape(self.m, self.d).astype(x.dtype)
-        return self.f(inp).astype(x.dtype) + G @ zeta0
+        return self.f(inp).astype(x.dtype), self.G(inp).reshape(self.m, self.d).astype(x.dtype)
+
+    def __call__(self, x, h, zeta0, z):
+        f, G = self.parts(x, h, z)
+        return f + G @ zeta0
 
 
-def make_map(problem, small_step: str = "second_order", signs=None):
+def make_map(problem, small_step: str = "second_order", signs=None, form: str | None = None):
     """(phi, psi), both batched over samples.
 
     phi(x, h, zeta0, alpha)          the known step
     psi(net, x, h, zeta0, alpha, z)  the flow map
     Shapes: x (n, m), h (n,), zeta0 (n, d), alpha (n, d(d-1)/2), z (n, q).
     signs (q,): the inputs of the path -W are signs * z, which splits the network output into its odd and even part.
-    None: the plain map."""
-    if signs is not None and small_step != "second_order":
-        raise ValueError(f"the odd/even split is defined for the second-order step only, not for {small_step!r}")
+    None: the plain map. form "ssfm": SSFM's own map, which has no such parts."""
+    if form == "ssfm" and signs is not None:
+        raise ValueError("SSFM's map has no odd/even split: set map.split to null")
     power = 1.5 if small_step == "second_order" else 1.0
 
     def phi1(x, h, zeta0, alpha):
         return problem.compose(x, known_increment(problem, x, h, zeta0, alpha, small_step))
 
     def psi1(net, x, h, zeta0, alpha, z):
+        if form == "ssfm":
+            f, G = net.parts(x, h, z)
+            return problem.compose(x, h * f + jnp.sqrt(h) * G @ zeta0)
         v = known_increment(problem, x, h, zeta0, alpha, small_step)
         if signs is None:
             return problem.compose(x, v + h**power * net(x, h, zeta0, z))
         a, b = net(x, h, zeta0, z), net(x, h, -zeta0, jnp.asarray(signs, z.dtype) * z)
-        return problem.compose(x, v + h**1.5 * (a - b) / 2 + h**2 * (a + b) / 2)
+        return problem.compose(x, v + h**1.5 * (a - b) / 2 + h ** EVEN[small_step] * (a + b) / 2)
 
     return jax.vmap(phi1), jax.vmap(psi1, in_axes=(None, 0, 0, 0, 0, 0))
 
 
 def map_from_config(problem, arm, cfg_map: dict):
     """(phi, psi) of a run, from the `map` section of its config."""
-    split = cfg_map.get("split")
+    split, form = cfg_map.get("split"), cfg_map.get("form")
     if split not in SPLITS:
         raise ValueError(f"unknown split {split!r}; have {SPLITS}")
-    return make_map(problem, cfg_map["small_step"], noise_signs(arm, problem.d) if split else None)
+    if form not in FORMS:
+        raise ValueError(f"unknown form {form!r}; have {FORMS}")
+    return make_map(problem, cfg_map["small_step"], noise_signs(arm, problem.d) if split else None, form)

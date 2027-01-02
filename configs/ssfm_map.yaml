@@ -1,0 +1,5 @@
+# SSFM's own map, x + h f + sqrt(h) G zeta_0, with nothing known written in. Short steps are matched to the Euler step, as in SSFM.
+# Goes between base.yaml and the benchmark layer. Networks, inputs, data, loss and training are those of the main protocol.
+# Differs from the published map in one point: G sees the state, because the noise depends on it. For the magnet, as in all maps here, the
+# increment after x is a rotation vector, which keeps |m| = 1.
+map: {form: ssfm, small_step: euler, split: null}

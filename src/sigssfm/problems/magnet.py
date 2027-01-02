@@ -5,6 +5,9 @@
 delta is the energy barrier in units of kT. Written as dm = Omega x m, every step is a rotation of m by
 the vector  h (H + lam m x H) + nu sqrt(h) zeta0 - nu^2 h/2 (alpha23, -alpha13, alpha12), so |m| = 1 holds
 exactly. An increment v is a rotation vector here. The moment starts in equilibrium.
+
+The Euler step is the same rotation without the area. The rotation itself supplies the products of two noise increments, so no Ito
+correction is needed. Like Euler-Maruyama it has strong order 1/2 only, because of the missing area.
 """
 
 from __future__ import annotations
@@ -60,7 +63,7 @@ class Magnet(SDE):
         return h * self.spin(x) + self.nu * jnp.sqrt(h) * zeta0 - self.nu**2 * h / 2 * area
 
     def euler_step(self, x, h, zeta0):
-        raise NotImplementedError("the Euler target is defined for the vehicle only")
+        return h * self.spin(x) + self.nu * jnp.sqrt(h) * zeta0
 
     def compose(self, x, v):
         return rotate(x, v)

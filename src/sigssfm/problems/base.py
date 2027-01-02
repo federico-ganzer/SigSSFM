@@ -6,6 +6,7 @@ Methods act on one state x (m,); vmap outside. A system defines V0, V and `start
 flow map needs beyond that has a default here:
 
     small_step(x, h, zeta0, alpha)   increment of the known second-order step
+    euler_step(x, h, zeta0)          increment of the Euler-Maruyama step, which needs no area
     compose(x, v)                    x moved by an increment v (x + v, or a rotation of a unit vector)
     project(x)                       puts a solver state back on the constraint set
 """

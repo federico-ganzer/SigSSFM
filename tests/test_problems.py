@@ -82,6 +82,32 @@ def test_order_of_the_known_step(problem):
     assert order["none"] == pytest.approx(1.0, abs=0.08)
 
 
+@pytest.mark.parametrize("problem", [Vehicle(), Magnet(), Pilot()], ids=lambda p: p.name)
+def test_order_of_the_euler_step(problem):
+    """One-step error of order h, so strong order 1/2 over a path: the area is missing, and no area is read."""
+    phi, _ = make_map(problem, "euler")
+    n, m = 4000, 128
+    w = jax.random.normal(jax.random.key(6), (n, m, problem.d), jnp.float64) / m**0.5
+    x0 = problem.start(jax.random.key(7), n)
+    zeta0, alpha, e = w.sum(axis=1), st.area_of_polygon(w), jnp.asarray(problem.err)
+    err = []
+    for h in (0.04, 0.0025):
+        hh = jnp.full((n,), h)
+        gap = (phi(x0, hh, zeta0, alpha) - heun_path(problem, x0, w * h**0.5, h / m))[:, e]
+        err.append(float(jnp.sqrt(jnp.mean(jnp.sum(gap**2, axis=1)))))
+        np.testing.assert_array_equal(phi(x0, hh, zeta0, alpha), phi(x0, hh, zeta0, alpha + 1))
+    assert np.log(err[0] / err[1]) / np.log(16) == pytest.approx(1.0, abs=0.08)
+
+
+def test_euler_step_of_the_magnet_is_a_rotation():
+    """By h times the angular velocity of the drift plus nu times the increments of the noise. The length stays 1."""
+    p = Magnet()
+    m = p.start(jax.random.key(8), 50)
+    out = jax.vmap(lambda x, z: p.compose(x, p.euler_step(x, 2.0, z)))(m, X)
+    np.testing.assert_allclose(jnp.linalg.norm(out, axis=1), 1.0, atol=1e-14)
+    np.testing.assert_allclose(jax.vmap(lambda x, z: p.euler_step(x, 2.0, z) - 2.0 * p.spin(x))(m, X), p.nu * 2**0.5 * X, atol=1e-13)
+
+
 def test_registry_and_key():
     assert make_problem("vehicle", c=0.5) == Vehicle(c=0.5)
     assert problem_key(Vehicle(c=1)) == problem_key(Vehicle(c=1.0)) == "vehicle(T=1, c=1, sigma_v=0.5, sigma_w=1.0472)"

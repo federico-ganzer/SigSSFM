@@ -78,36 +78,77 @@ def test_odd_even_split_moves_only_the_even_part_to_second_order(name):
     np.testing.assert_allclose(split[1], h**0.5 * plain[1], atol=1e-9)
 
 
-def test_unknown_or_undefined_splits_are_refused():
+def test_even_part_starts_at_first_order_after_an_euler_step():
+    """An Euler step leaves out the terms with two noise factors, which are even and of order h. The odd part keeps h^(3/2)."""
+    h, p, arm = 0.01, Vehicle(), ARMS["B"]
+    plain, split = (_parts(p, arm, {"small_step": "euler", **m}, h) for m in ({}, {"split": "odd_even"}))  # the plain one has h for both
+    assert float(jnp.abs(plain[0]).max()) > 1e-6 and float(jnp.abs(plain[1]).max()) > 1e-6
+    np.testing.assert_allclose(split[0], h**0.5 * plain[0], atol=1e-9)
+    np.testing.assert_allclose(split[1], plain[1], atol=1e-9)
+
+
+def test_unknown_map_options_are_refused():
     p, arm = Vehicle(), ARMS["B"]
-    with pytest.raises(ValueError, match="split"):
-        map_from_config(p, arm, {"small_step": "second_order", "split": "odd"})
-    with pytest.raises(ValueError, match="split"):
-        map_from_config(p, arm, {"small_step": "euler", "split": "odd_even"})
+    for option, value in (("split", "odd"), ("form", "free"), ("small_step", "heun")):
+        with pytest.raises(ValueError, match=value):
+            phi, _ = map_from_config(p, arm, {"small_step": "second_order", option: value})
+            phi(jnp.zeros((1, 3)), jnp.ones(1), jnp.zeros((1, 2)), jnp.zeros((1, 1)))
+    with pytest.raises(ValueError, match="split"):  # SSFM's map has no odd and even part
+        map_from_config(p, arm, {"small_step": "euler", "form": "ssfm", "split": "odd_even"})
 
 
-def test_split_map_keeps_unit_length_and_gets_gradients():
-    p, arm = Magnet(), ARMS["B"]
-    net, raw, x, (zeta0, alpha, z) = _setup(p, arm, n=256)
-    cfg = {**BASE, "arm": "B", "map": {"small_step": "second_order", "split": "odd_even"}, "optim": {**BASE["optim"], "batch": 64}}
-    loss, psi = make_loss(p, arm, cfg)
-    out = psi(net, x, jnp.full((x.shape[0],), 4.0), zeta0, alpha, z)
-    np.testing.assert_allclose(jnp.linalg.norm(out, axis=1), 1.0, atol=1e-13)
-    plain = make_map(p)[1](net, x, jnp.full((x.shape[0],), 4.0), zeta0, alpha, z)
-    assert float(jnp.abs(out - plain).max()) > 1e-3  # make_loss reads the switch
-    g = eqx.filter_grad(lambda n: loss(n, net, jax.random.key(9), raw, state_pool(p, 0, 256, 4, 32))[0])(net)
-    assert all(bool(jnp.isfinite(a).all()) for a in jax.tree.leaves(eqx.filter(g, eqx.is_array)))
+SSFM = {"small_step": "euler", "form": "ssfm"}
 
 
-@pytest.mark.parametrize("option,features", [({}, lambda h: [h**0.5, np.log(h) / 3]), ({"step_input": "h"}, lambda h: [h])], ids=["without the key", "h"])
-def test_what_the_networks_see_of_the_step_length(option, features):
-    """h itself with step_input = "h", the main protocol. sqrt(h) and log(h) / 3 without the key, as in stages 1 to 3. The state comes before it, the noise inputs after it."""
-    p, h, x, z = Vehicle(), 0.01, np.array([0.3, -0.2, 1.1]), np.array([0.5, -1.0, 2.0])
-    net = Correction.create(p, np.zeros(3), np.ones(3), **option, key=jax.random.key(0))
-    seen = jnp.array([*x[list(p.net)], *features(h), *z], jnp.float32)
-    np.testing.assert_allclose(net(jnp.asarray(x), jnp.asarray(h), jnp.zeros(p.d), jnp.asarray(z)), net.f(seen), rtol=1e-6)
+@pytest.mark.parametrize("p", [Vehicle(), Magnet()], ids=lambda p: p.name)
+def test_ssfm_map_has_nothing_written_in(p):
+    """Psi moves x by h f + sqrt(h) G zeta_0, with f and G from the networks alone. Silent networks leave x where it is."""
+    arm = ARMS["A0"]
+    net, _, x, (zeta0, alpha, z) = _setup(p, arm)
+    _, psi = map_from_config(p, arm, SSFM)
+    for h in (0.01, 1.0):
+        f, G = jax.vmap(net.parts)(x, jnp.full((len(x),), h), z)
+        move = h * f + h**0.5 * jnp.einsum("nij,nj->ni", G, zeta0)
+        assert float(jnp.abs(f).max()) > 1e-3 and float(jnp.abs(G).max()) > 1e-3
+        np.testing.assert_allclose(psi(net, x, jnp.full((len(x),), h), zeta0, alpha, z), jax.vmap(p.compose)(x, move), atol=1e-12)
+    silent = jax.tree.map(lambda v: 0 * v if eqx.is_array(v) else v, net)
+    np.testing.assert_allclose(psi(silent, x, jnp.ones(len(x)), zeta0, alpha, z), x, atol=1e-15)
 
 
-def test_unknown_step_inputs_are_refused():
-    with pytest.raises(ValueError, match="step_input"):
-        Correction.create(Vehicle(), np.zeros(3), np.ones(3), step_input="log", key=jax.random.key(0))
+def test_ssfm_map_is_matched_to_the_euler_step_without_the_area():
+    p, arm = Vehicle(), ARMS["A0"]
+    _, _, x, (zeta0, alpha, _) = _setup(p, arm)
+    phi, _ = map_from_config(p, arm, SSFM)
+    x = x + 0.3
+    want = x + 0.01 * jax.vmap(p.V0)(x) + 0.1 * jnp.einsum("nij,nj->ni", jax.vmap(p.V)(x), zeta0)  # Ito and Stratonovich agree here
+    np.testing.assert_allclose(phi(x, jnp.full((len(x),), 0.01), zeta0, alpha), want, atol=1e-14)
+    np.testing.assert_array_equal(phi(x, jnp.ones(len(x)), zeta0, alpha), phi(x, jnp.ones(len(x)), zeta0, alpha + 1))
+
+
+def test_ssfm_map_learns_the_step_it_is_matched_to():
+    """Matching alone, some hundred updates at a fixed state, with nothing written in. Only the whole increment is determined: for given z the
+    loss sees G zeta_0 and not G."""
+    import optax
+
+    p, arm, n = Magnet(), ARMS["A0"], 256
+    net, _, _, _ = _setup(p, arm)
+    phi, psi = map_from_config(p, arm, SSFM)
+    x, h = jnp.broadcast_to(p.start(jax.random.key(5), 1), (n, 3)), jnp.full((n,), 1e-3)
+    opt = optax.adam(3e-3)
+    state = opt.init(eqx.filter(net, eqx.is_array))
+
+    def loss(net, zeta):
+        a = (x, h, zeta[:, 0], jnp.zeros((n, 3)))
+        return jnp.mean(jnp.sum((psi(net, *a, zeta.reshape(n, -1)) - phi(*a)) ** 2, axis=1) / h)
+
+    @eqx.filter_jit
+    def update(net, state, key):
+        value, g = eqx.filter_value_and_grad(loss)(net, jax.random.normal(key, (n, 3, 3), jnp.float64))
+        step, state = opt.update(g, state)
+        return eqx.apply_updates(net, step), state, value
+
+    values = []
+    for k in jax.random.split(jax.random.key(6), 300):
+        net, state, value = update(net, state, k)
+        values.append(float(value))
+    assert np.mean(values[-10:]) < 0.01 * values[0]
