@@ -1,9 +1,6 @@
-"""GPU check. Run on a cluster GPU node (or anywhere, to see what JAX finds).
+"""Check that JAX finds a GPU and runs float32 and float64 on it. Exit code 1 if not.
 
-    uv run --extra cuda13 python scripts/check_gpu.py [--out results/gpu_env.txt]
-
-Passes if JAX lists a GPU and a float32 matmul and a float64 reduction both run on it.
-Exit code 0 = pass, 1 = no GPU or an op did not run on the GPU.
+    uv run --extra cuda13 python scripts/check_gpu.py
 """
 
 from __future__ import annotations

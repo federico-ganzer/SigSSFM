@@ -1,15 +1,8 @@
-"""Train the runs of one run spec: config layers + overrides + optional grid + seeds.
+"""Train the runs of one spec: config layers, overrides, optional grid, seeds.
 
-    uv run python scripts/run.py configs/base.yaml configs/pilot/default.yaml --set arm=B
-    uv run python scripts/run.py configs/base.yaml configs/vehicle/default.yaml \
-        --set arm=B --grid problem.c=0,0.5,1 --seeds 0 1 2 3 4
-    uv run python scripts/run.py LAYERS... --smoke     # <= 200 updates, first seed and grid point
-    uv run python scripts/run.py LAYERS... --list      # print the runs and exit
+    uv run python scripts/run.py configs/base.yaml configs/vehicle/default.yaml --set arm=B --grid problem.c=0,1 --seeds 0 1 2
 
-Config layers come first. Without --task-index every run executes in turn. With it, only that run
-(Slurm job arrays, see scripts/submit.py). To run a whole stage, several runs at a time, use
-scripts/stage.py. A run directory is resumed only if it holds the same resolved config; otherwise
-pass a different --name, or --no-resume to overwrite.
+Finished runs are skipped and interrupted ones resumed.
 """
 
 from __future__ import annotations
@@ -23,7 +16,7 @@ from sigssfm.train import train
 
 
 def run_one(r: sweep.Run, smoke: bool = False, resume: bool = True) -> int:
-    """Train one run. Returns 0 if it finished, 1 on an error, 2 if training was halted."""
+    """Returns 0 if finished, 1 on an error, 2 if halted."""
     if resume and not smoke:
         if sweep.is_done(r):
             print(f"[skip] {r.run_dir} is finished", flush=True)

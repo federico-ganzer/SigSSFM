@@ -1,11 +1,8 @@
-"""Smallest path error the inputs of each arm allow on a system, by nested simulation (no training).
+"""Smallest path error that the inputs of each arm allow on a system, by nested simulation.
 
-    uv run python scripts/floors.py configs/base.yaml configs/vehicle/default.yaml --set problem.c=0.25
     uv run python scripts/floors.py configs/base.yaml configs/magnet/default.yaml --arms A0 B --steps 2 4
 
-Run it before training on a new system: it says which inputs can help at all. The floors of the planned
-benchmarks are in src/sigssfm/data/floors.json; these go to results/floors/<system>.json, where training
-runs find them. With the defaults, one arm at one number of steps takes 5 to 60 s on two cores.
+Writes results/floors/<system>.json, where training runs look for it.
 """
 
 from __future__ import annotations

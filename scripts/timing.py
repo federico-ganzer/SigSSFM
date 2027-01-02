@@ -1,10 +1,6 @@
-"""Time a few updates of a run at full size and estimate the whole run. Nothing is reported from it.
+"""Estimate the length of a run from a few updates at full size.
 
-    uv run python scripts/timing.py configs/base.yaml configs/vehicle/default.yaml --set arm=B [--updates 400]
-    ... --cores 0          all cores for one run; the default is one core, as in scripts/stage.py
-
-The first call for a system also builds its test paths (a few minutes), which are cached and not counted.
-Output: results/smoke/timing/<name>.json.
+    uv run python scripts/timing.py configs/base.yaml configs/vehicle/default.yaml --set arm=B [--updates 400] [--cores 0]
 """
 
 from __future__ import annotations
@@ -31,7 +27,7 @@ def main(argv=None) -> int:
     ap.add_argument("--updates", type=int, default=400)
     ap.add_argument("--cores", type=int, default=1, help="0 = all")
     a = ap.parse_args(argv)
-    if a.cores:  # before JAX starts: XLA sizes its thread pool by NPROC
+    if a.cores:  # before JAX starts
         os.environ.update(NPROC=str(a.cores), OMP_NUM_THREADS=str(a.cores))
 
     from stage import prepare
@@ -46,7 +42,7 @@ def main(argv=None) -> int:
     cfg = {**r.cfg, "log": {**r.cfg["log"], "every": a.updates // 2, "evals": 0}}
     f = train(cfg, folder, resume=False, stop_at=a.updates)
     rows = [json.loads(ln) for ln in (folder / "metrics.jsonl").read_text(encoding="utf-8").splitlines() if '"loss"' in ln]
-    second_half = rows[-1]["train_seconds"] - rows[0]["train_seconds"]  # the first half holds the compilation
+    second_half = rows[-1]["train_seconds"] - rows[0]["train_seconds"]  # the first half compiles
     ms = 1e3 * second_half / (rows[-1]["step"] - rows[0]["step"])
     est = f["setup_seconds"] + steps * ms / 1e3 + f["eval_seconds"]
     rec = {"name": r.name, "cores": a.cores or os.cpu_count(), "ms_per_update": ms, "setup_seconds": f["setup_seconds"],

@@ -1,11 +1,6 @@
-"""Submit a run spec to Slurm as a job array (one task per grid point x seed).
+"""Submit a run spec to Slurm as a job array. Takes the arguments of run.py.
 
-    uv run python scripts/submit.py configs/base.yaml configs/vehicle/default.yaml \
-        --set arm=B --grid problem.c=0,0.5,1 --seeds 0 1 2 3 4 [--walltime 00:30:00] [--dry-run]
-
-Takes the run-spec arguments of scripts/run.py, plus --walltime, --cluster and --dry-run. A whole
-stage goes with scripts/stage.py --slurm. Both render slurm/array.sbatch.tmpl with slurm/cluster.yaml,
-write slurm/jobs/<name>.sbatch and call sbatch (unless --dry-run).
+    uv run python scripts/submit.py configs/base.yaml configs/vehicle/default.yaml --set arm=B --seeds 0 1 2 [--dry-run]
 """
 
 from __future__ import annotations
@@ -51,7 +46,7 @@ def render(name: str, command: str, array: str | None, walltime: str | None, clu
 
 
 def submit(name: str, command: str, array: str | None, walltime: str | None, cluster: dict, dry: bool, after: str | None = None) -> str | None:
-    """Write the job file and submit it. Returns the job id (None in a dry run)."""
+    """Returns the job id, None in a dry run."""
     script = render(name, command, array, walltime, cluster, after)
     out = ROOT / "slurm" / "jobs" / f"{name}.sbatch"
     out.parent.mkdir(parents=True, exist_ok=True)

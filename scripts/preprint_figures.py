@@ -1,25 +1,7 @@
-"""Figures of the preprint as PGF files. LaTeX sets their text in the fonts of the document.
+"""Figures of the preprint as PGF files in figures/preprint/. Needs pdflatex.
 
-    uv run python scripts/preprint_figures.py                          draw all
-    uv run python scripts/preprint_figures.py --only solver tracks     draw some
-    uv run python scripts/preprint_figures.py --width 5.5              for a text width of 5.5 inches (default 6.5)
-    uv run python scripts/preprint_figures.py --measure                measure the stored data again, then draw
-    uv run python scripts/preprint_figures.py --measure map_form       measure some of them
-
-Writes figures/preprint/<name>.pgf, one file per figure and no pictures next to it:
-
-    same_inputs     end points of noise paths that share three Legendre coefficients: true, and by maps without and with the area
-    bracket_sweep   path error against the number of map steps on the vehicle, for three sizes of the bracket
-    input_sets      the same for all input sets, on vehicle and magnet
-    solver          maps and a solver, against the number of steps
-    error_parts     squared path error at four steps: floor, learning error common to all seeds, learning error of the single seed
-    map_form        path error down to short steps for three forms of the map, with the same inputs
-    tracks          example tracks of the vehicle
-
-Drawing needs pdflatex, results/summary.csv and the files in figures/preprint/data/. Git tracks both, so no networks are needed.
---measure writes those data files from the trained networks in the run folders of results/. It trains nothing. All four take about
-10 min in one process, or 7 min with error_parts in one and the other three in another. For error_parts and map_form, the error of
-every reloaded map must come close to the one its run stored. Otherwise the script stops and does not write the file.
+    uv run python scripts/preprint_figures.py [--only solver tracks] [--width 6.5]
+    uv run python scripts/preprint_figures.py --measure     first redo figures/preprint/data/ from the trained networks
 """
 
 from __future__ import annotations
@@ -48,25 +30,21 @@ DATA = OUT / "data"
 VEHICLE, MAGNET = "vehicle(T=1, c={}, sigma_v=0.5, sigma_w=1.0472)", "magnet(T=4, delta=1, lam=0.1)"
 SYSTEMS = ((VEHICLE.format(1), "Vehicle, $c=1$"), (MAGNET, "Magnet"))
 KS, SEEDS = (1, 2, 4, 8), range(5)
-# Input sets as the reader sees them. Coefficients are Legendre coefficients per noise channel.
 NAMES = {"A0": "3 coefficients", "A0p": "4 coefficients", "B": "3 coefficients + area", "C": "16 coefficients", "D": "16 increments",
          "E": "3 coefficients + area + level 3", "F2": "raw words, level 2", "F3": "raw words, level 3", "S": "solver"}  # fmt: skip
 INK, SOFT, CLOUD = "#333333", "#777777", "#C9C9C9"
-# The colours of the project, except for the two sets of raw words: colour-blind readers cannot tell their brown and grey from the rest of the panel.
+# the project's brown and grey for F2 and F3 are hard to tell apart for colour-blind readers
 COLOUR = {**plot_style.COLORS, "F2": "#A3195B", "F3": "#5B4BC4"}
-SIZE = {"D": 3.7, "s": 3.6, "^": 4.7, "v": 4.7, "P": 5.2, "X": 4.8, "*": 6.2}  # points; shapes of one nominal size do not look equal
-# The preamble must load the same fonts as the document, or labels are measured with the wrong width.
+SIZE = {"D": 3.7, "s": 3.6, "^": 4.7, "v": 4.7, "P": 5.2, "X": 4.8, "*": 6.2}
+# the preamble must load the fonts of the document
 STYLE = {"pgf.texsystem": "pdflatex", "pgf.rcfonts": False, "font.family": "serif", "font.size": 8, "axes.titlesize": 8, "axes.labelsize": 8,
          "pgf.preamble": r"\usepackage[T1]{fontenc}\usepackage[utf8]{inputenc}\usepackage{lmodern}\usepackage{amsmath}",
          "legend.fontsize": 8, "xtick.labelsize": 7, "ytick.labelsize": 7, "axes.linewidth": 0.6, "xtick.major.width": 0.6, "ytick.major.width": 0.6,
          "xtick.minor.width": 0.4, "ytick.minor.width": 0.4, "lines.linewidth": 1.1, "grid.linewidth": 0.4, "savefig.bbox": "standard"}  # fmt: skip
 
 
-# ---- numbers ------------------------------------------------------------------------------------------------
-
-
 class Table:
-    """Path errors and floors in % of the spread, from the table that summary.py writes."""
+    """Path errors and floors, % of the spread."""
 
     def __init__(self, path: Path):
         self.path, self.err, self.floors = path, defaultdict(list), {}
@@ -79,7 +57,6 @@ class Table:
                         self.floors[key] = float(r["floor_pct"])
 
     def errors(self, problem: str, arm: str, K: int) -> np.ndarray:
-        """One path error per seed."""
         if (problem, arm, K) not in self.err:
             raise SystemExit(f"{self.path} has no finished run of {arm} at {K} steps on {problem}")
         return np.array(self.err[problem, arm, K])
@@ -88,26 +65,23 @@ class Table:
         return sorted(K for p, a, K in self.err if (p, a) == (problem, arm))
 
     def floor(self, problem: str, arm: str, K: int) -> float:
-        self.errors(problem, arm, K)  # names a missing run
+        self.errors(problem, arm, K)  # stops if the run is missing
         return self.floors[problem, arm, K]
 
 
 def own_part(ends: np.ndarray) -> float:
-    """ends (seeds, paths, components): end points of the maps of several seeds for the same noise paths. The squared error that is
-    a seed's own: the unbiased variance over the seeds, summed over the components, averaged over the paths."""
+    """Unbiased variance over the seeds, for end points (seeds, paths, components), averaged over the paths."""
     return float(np.var(ends, axis=0, ddof=1).sum(-1).mean())
 
 
 def parts(error2: float, floor2: float, own2: float) -> tuple[float, float, float]:
-    """(floor, common, own), which add up to error2. error^2 = floor^2 + learning^2 and learning^2 = common^2 + own^2. The common part
-    is the squared distance of the average map, over infinitely many seeds, from the best output that the inputs allow."""
+    """Split error2 into floor, learning error common to all seeds, and learning error of the single seed."""
     learning2 = max(error2 - floor2, 0.0)
     own = min(own2, learning2)
     return error2 - learning2, learning2 - own, own
 
 
 def read_data(name: str) -> dict[str, np.ndarray]:
-    """Columns of a data file, as numbers where they are numbers."""
     with open(DATA / f"{name}.csv", encoding="utf-8", newline="") as f:
         head, *rows = csv.reader(f)
     out = {}
@@ -119,16 +93,13 @@ def read_data(name: str) -> dict[str, np.ndarray]:
     return out
 
 
-# ---- measuring, on the saved networks ---------------------------------------------------------------------
-
-
 def _runs(results: Path, problem: str, arm: str, version: str = "-odd_even-h") -> list[Path]:
     name, sub = ("vehicle", "c1") if problem.startswith("vehicle") else ("magnet", "default")
     return [results / f"{name}{version}__{arm}" / sub / f"seed{s}" for s in SEEDS]
 
 
 def _load(folders: list[Path], scaling: dict) -> tuple[list, dict, list[dict]]:
-    """The trained maps of some runs, the test section of their config, and their stored errors in % of the spread."""
+    """Trained maps, test settings, and stored errors in % of the spread."""
     import path_plots as pp
     import yaml
 
@@ -140,7 +111,7 @@ def _load(folders: list[Path], scaling: dict) -> tuple[list, dict, list[dict]]:
 
 
 def _test_paths(problem, test: dict, blocks: int):
-    """Start and true end states of the first blocks x 1,000 test paths, and the keys of their noise."""
+    """Start states, true end states and noise keys of the first blocks x 1,000 test paths."""
     from sigssfm import evaluate
     from sigssfm.keys import derive, fold
 
@@ -156,7 +127,6 @@ def _agree(error: float, stored: float, tolerance: float, what: str) -> None:
 
 
 def measure_error_parts(results: Path) -> tuple[list[str], list]:
-    """Own part of the squared learning error, in squared % of the spread, on the first 10,000 test paths."""
     import jax.numpy as jnp
 
     from sigssfm import evaluate
@@ -182,8 +152,7 @@ def measure_error_parts(results: Path) -> tuple[list[str], list]:
 
 
 def measure_map_form(results: Path) -> tuple[list[str], list]:
-    """Path error of the maps with three coefficients and the area at 1 to 256 steps, on the first 1,000 test paths, for the three forms
-    of the map and for the known step alone (network set to zero)."""
+    """Path error of B at 1 to 256 steps for each form of the map and for the known step alone."""
     import equinox as eqx
     import jax
     import jax.numpy as jnp
@@ -218,7 +187,6 @@ def measure_map_form(results: Path) -> tuple[list[str], list]:
 
 
 def _vehicle_pair(results: Path):
-    """The maps of seed 0 with three coefficients, without and with the area, on the vehicle at c = 1, and the first four test paths."""
     import path_plots as pp
 
     scaling, maps = {}, {}
@@ -228,8 +196,6 @@ def _vehicle_pair(results: Path):
 
 
 def measure_same_inputs(results: Path) -> tuple[list[str], list]:
-    """1,000 noise paths with the three Legendre coefficients per channel of the first test path, one step over [0, T]: the area that these
-    coefficients miss, the true end point, and the end points of the two maps."""
     import path_plots as pp
 
     from sigssfm.keys import derive
@@ -241,7 +207,6 @@ def measure_same_inputs(results: Path) -> tuple[list[str], list]:
 
 
 def measure_tracks(results: Path) -> tuple[list[str], list]:
-    """Positions along the first four test paths: true at 129 times, and those of the two maps after each of two steps."""
     import path_plots as pp
 
     maps, data = _vehicle_pair(results)
@@ -256,11 +221,7 @@ def measure_tracks(results: Path) -> tuple[list[str], list]:
 MEASURE = {"same_inputs": measure_same_inputs, "tracks": measure_tracks, "map_form": measure_map_form, "error_parts": measure_error_parts}
 
 
-# ---- drawing ------------------------------------------------------------------------------------------------
-
-
 def _steps_axis(ax, Ks) -> None:
-    """Number of steps on a logarithmic axis, path error on another, plain numbers on both."""
     ax.set(xscale="log", yscale="log", xticks=Ks)
     plain = FuncFormatter(lambda v, _: f"{v:g}")
     ax.xaxis.set_major_formatter(plain)
@@ -280,7 +241,6 @@ def _curve(ax, Ks, errors, colour: str, marker: str, **kw) -> None:
 
 
 def _arm(ax, table: Table, problem: str, arm: str, **kw) -> None:
-    """Trained error, mean over the seeds, and the floor of the inputs."""
     ax.plot(KS, [table.floor(problem, arm, K) for K in KS], "--", color=COLOUR[arm], lw=0.8, zorder=1)
     _curve(ax, KS, [table.errors(problem, arm, K).mean() for K in KS], COLOUR[arm], **{"marker": MARKERS[arm], "zorder": 2, **kw})
 
@@ -290,7 +250,7 @@ def _key(arms, *more: Line2D) -> list[Line2D]:
 
 
 def _legend(fig, handles, columns: int, **kw) -> None:
-    """Legend below the panels. On a narrow page it gets smaller gaps and then fewer columns, until LaTeX's text fits the width."""
+    """Legend below the panels, with fewer columns if it is too wide."""
     for n in range(columns, 0, -1):
         for gap in (2.0, 1.0):
             legend = fig.legend(handles=handles, loc="outside lower center", ncols=n, columnspacing=gap, **kw)
@@ -321,7 +281,7 @@ def fig_same_inputs(width: float, table: Table):
             ax.plot(*true.T, "o", ms=1.7, mew=0, color=CLOUD)
             distance = ((X - true) ** 2).sum(1).mean() ** 0.5
             ax.text(0.05, 0.05, f"RMS distance {distance:.3f}", transform=ax.transAxes, fontsize=7, color=INK)
-        if arm == "A0":  # the same answer for all paths
+        if arm == "A0":
             ax.plot(*X.mean(0), MARKERS[arm], color=COLOUR[arm], ms=6.5, mec="white", mew=0.7)
         else:
             for g in range(10):
@@ -356,7 +316,7 @@ def fig_input_sets(width: float, table: Table):
     fig, axes = plot_style.subplots(2, 3, figsize=(width, 0.7 * width), sharex=True, sharey="row")
     for row, (problem, system) in enumerate(SYSTEMS):
         for ax, (title, arms) in zip(axes[row], columns):
-            for arm in arms:  # the two sets of level 3 coincide: one lies as a wide band under the other
+            for arm in arms:  # E and F3 coincide, so E is a wide band
                 _arm(ax, table, problem, arm, **({"lw": 3.2, "marker": "", "zorder": 1.5} if arm == "E" and "F3" in arms else {}))
             _steps_axis(ax, KS)
             if row == 0:
@@ -393,7 +353,7 @@ def fig_solver(width: float, table: Table):
 def fig_error_parts(width: float, table: Table, K: int = 4):
     D = read_data("error_parts")
     own = {(p, a, int(k)): v for p, a, k, v in zip(D["problem"], D["arm"], D["K"], D["own_pct2"])}
-    arms = ("A0", "A0p", "C", "D", "B", "E", "F2", "F3")  # linear in the noise path, then with signature words
+    arms = ("A0", "A0p", "C", "D", "B", "E", "F2", "F3")
     look = ((CLOUD, "floor of the inputs"), ("#0072B2", "learning error, common to all seeds"), ("#7FB2E5", "learning error, differs between seeds"))
     fig, axes = plot_style.subplots(1, 2, figsize=(width, 0.4 * width), sharey=True)
     for ax, (problem, system) in zip(axes, SYSTEMS):
